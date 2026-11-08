@@ -7,21 +7,19 @@ from tools_archivczsk.string_utils import strip_accents
 
 
 def _open_utf8(path, mode='r'):
-	"""Otvorí súbor s UTF-8 kódovaním kompatibilne s Py2 aj Py3."""
+	"""Opens a file with UTF-8 encoding compatibly with Py2 and Py3."""
 	return _io.open(path, mode, encoding='utf-8', errors='ignore')
 
 
 class BouquetCommonMixin(object):
-	"""Spolocne pomocne metody pre TvheadendBouquetXmlEpgGenerator:
-	logging, settings coercion, tag normalizacia, jazykovy pick.
-	Vynate z bouquet.py v 0.90.0 (refaktor, bez zmeny spravania)."""
+	"""Common helper methods for TvheadendBouquetXmlEpgGenerator:
+	logging, settings coercion, tag normalisation, language pick."""
 
 	def _log(self, msg):
-		"""FIX 0.57.0: log cez framework cp.log_info() ktorý ide priamo
-		do /tmp/archivCZSK.log. Predtým bol print() a potom
-		logging.getLogger() — ani jeden nešiel do archivCZSK.log
-		(archivCZSK framework zachytí len vlastný logger).
-		Sleduj cez: `grep '\\[Tvheadend' /tmp/archivCZSK.log`
+		"""Log via the framework cp.log_info(), which goes directly to
+		/tmp/archivCZSK.log (print() and logging.getLogger() don't get there -
+		the archivCZSK framework captures only its own logger).
+		Follow with: `grep '\\[Tvheadend' /tmp/archivCZSK.log`
 		"""
 		try:
 			self.cp.log_debug('[Tvheadend.bouquet] ' + str(msg))
@@ -29,25 +27,22 @@ class BouquetCommonMixin(object):
 			pass
 
 	def get_setting(self, name):
-		# FIX 0.58.2 (skyjet PR #22 review #11 follow-up):
-		# Odstránené hardcoded overrides `enable_xmlepg=False`,
-		# `xmlepg_dir=''`, `xmlepg_days=0` (boli z 0.48e keď plugin
-		# používal vlastnú custom EPG injection cestu a chcel
-		# blokovať framework XML EPG export). Teraz framework
-		# `EnigmaEpgGenerator` má naopak BEŽAŤ — settings sa čítajú
-		# z user settings.xml ako bool/int.
+		# The hardcoded overrides `enable_xmlepg=False`, `xmlepg_dir=''`,
+		# `xmlepg_days=0` were removed (they date from the time the plugin used its
+		# own custom EPG injection path and wanted to block the framework XML EPG
+		# export). Now the framework `EnigmaEpgGenerator` is supposed to RUN - the
+		# settings are read from the user settings.xml as bool/int.
 
-		# FIX 0.57.0 (skyjet PR #22 review): odstránený priame čítanie
-		# /etc/enigma2/settings cez vlastný parser — framework
-		# self.cp.get_setting() vracia už sparsovanú a type-correct hodnotu
-		# (bool/int/str podľa addon.xml settings.xml type=). Wrappujeme len
-		# kvôli legacy bool/int coerce-ovaniu nad str výsledkom z framework-u
-		# pre starý formát settingov.
-		# tools.archivczsk 3.15+ (ArchivCZSK 3.7.1): BouquetGenerator sa pyta
-		# na 'enable_tsconvert' (prevod streamu na TS cez /playlivets/). TVH
-		# posiela hotovy MPEG-TS, prevod nema zmysel a nastavenie doplnok
-		# nema — vratime False priamo, inak by framework pri kazdom
-		# generovani logoval "Cannot retrieve setting 'enable_tsconvert'".
+		# No direct reading of /etc/enigma2/settings with an own parser - the
+		# framework self.cp.get_setting() returns an already parsed and type-correct
+		# value (bool/int/str by the settings.xml type=). Wrapped only for the legacy
+		# bool/int coercion of a str result from the framework for the old settings
+		# format.
+		# tools.archivczsk 3.15+ (ArchivCZSK 3.7.1): BouquetGenerator asks for
+		# 'enable_tsconvert' (stream conversion to TS via /playlivets/). TVH sends a
+		# ready MPEG-TS, the conversion makes no sense and the addon has no such
+		# setting - False is returned directly, otherwise the framework would log
+		# "Cannot retrieve setting 'enable_tsconvert'" on every generation.
 		if name == 'enable_tsconvert':
 			return False
 
@@ -60,16 +55,16 @@ class BouquetCommonMixin(object):
 			"enable_userbouquet", "enable_userbouquet_radio",
 			"userbouquet_categories",
 			"enable_picons",
-			# FIX 0.58.2: enable_xmlepg bool toggle (framework default name)
+			# enable_xmlepg bool toggle (framework default name)
 			"enable_xmlepg",
 		):
-			# FIX 0.58.2: enable_xmlepg default=True (settings.xml má
-			# default="true"), takže pre fresh install pred prvým save
-			# settingov chceme vrátiť True ak setting nie je v configu.
+			# enable_xmlepg default=True (settings.xml has default="true"), so for a
+			# fresh install before the first settings save True is returned when the
+			# setting isn't in the config.
 			default = True if name == "enable_xmlepg" else False
 			return self._to_bool(val, default=default)
 
-		# FIX 0.58.2: framework default name `xmlepg_days` (predtým `enigmaepg_days`)
+		# framework default name `xmlepg_days`
 		if name == "xmlepg_days":
 			return self._to_int(val, default=7)
 
@@ -109,7 +104,7 @@ class BouquetCommonMixin(object):
 
 	def _normalize_tag_name(self, s):
 		s = (s or "").strip().lower()
-		s = strip_accents(s) if s else ''   # rádio -> radio
+		s = strip_accents(s) if s else ''   # e.g. accented 'radio' -> radio
 		s = re.sub(r"\s+", " ", s)
 		return s
 

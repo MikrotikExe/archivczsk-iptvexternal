@@ -1,12 +1,11 @@
 # -*- coding: utf-8 -*-
 #
-# PlayLive.net pre ArchivCZSK.
+# PlayLive.net for ArchivCZSK.
 #
-# Katalóg (offer.json) je verejný, takže prehliadanie ponuky funguje bez prihlásenia.
-# Pre prehrávanie platených prenosov
-# je potrebné prihlásenie cez kód (Smart TV device flow) - na playlive.net/logcode
-# sa vygeneruje 6-miestny kód, ktorý sa zadá v addone. Bez captchy.
-# Upútavky sú dostupné bez prihlásenia (HLS).
+# The catalogue (offer.json) is public, so browsing the offer works without signing in.
+# Playing paid broadcasts requires sign-in by code (Smart TV device flow): a 6-digit code
+# is generated on playlive.net/logcode and entered in the addon. No captcha.
+# Trailers are available without signing in (HLS).
 
 from tools_archivczsk.contentprovider.provider import CommonContentProvider
 from tools_archivczsk.string_utils import _I, clean_html
@@ -39,8 +38,7 @@ class PlayLiveContentProvider(CommonContentProvider):
 	def __init__(self):
 		CommonContentProvider.__init__(self, 'PlayLive')
 		self.api = PlayLiveApi(self)
-		self.tmp_dir = '/tmp/'
-		self._login_session = None  # session z prihlásenia cez kód (cache na jedno spustenie)
+		self._login_session = None  # session from sign-in by code (cached for one run)
 
 	# ##################################################################################################################
 
@@ -50,11 +48,11 @@ class PlayLiveContentProvider(CommonContentProvider):
 		session = self._session()
 		if session:
 			self.add_dir(self._("My account"), cmd=self.list_account)
-			# odhlásenie ako priečinok v hlavnom menu - refresh_screen(parent=True) potom obnoví toto menu
-			# (ako video položka vnorená v "Môj účet" obnovovala zlý zoznam a enigma2 padla)
+			# sign-out as a folder in the main menu - refresh_screen(parent=True) then refreshes this menu
+			# (as a video item nested in "My account" it refreshed the wrong list and enigma2 crashed)
 			self.add_dir(_I(self._("Sign out")), cmd=self.sign_out)
 		else:
-			# Prihlásenie cez TV kód - bez captchy, netreba prehliadač
+			# sign-in by TV code - no captcha, no browser needed
 			self.add_dir(_I(self._("Sign in with a code")), cmd=self.tv_code_login)
 
 		self.add_dir(self._("Live now"), cmd=self.list_items, kind='now')
@@ -66,12 +64,12 @@ class PlayLiveContentProvider(CommonContentProvider):
 	# ##################################################################################################################
 
 	def _session(self):
-		"""Vráti session ID - z cache tohto spustenia alebo uloženú (z prihlásenia kódom)."""
-		# 1. cache z tohto spustenia
+		"""Returns the session ID - from this run's cache or the stored one (from sign-in by code)."""
+		# 1. cache of this run
 		if self._login_session:
 			return self._login_session
 
-		# 2. uložená session (prežije reštart) - uložená po prihlásení cez kód
+		# 2. stored session (survives a restart) - stored after sign-in by code
 		try:
 			saved = (self.get_setting('session') or '').strip()
 		except Exception:
@@ -83,7 +81,7 @@ class PlayLiveContentProvider(CommonContentProvider):
 		return ''
 
 	def _clear_session(self):
-		"""Zmaže session (odhlásenie alebo vypršaná session) - v menu sa znova ukáže prihlásenie kódom."""
+		"""Clears the session (sign-out or expired session) - the menu offers sign-in by code again."""
 		self._login_session = None
 		try:
 			self.set_setting('session', '')
@@ -105,11 +103,11 @@ class PlayLiveContentProvider(CommonContentProvider):
 	# ##################################################################################################################
 
 	def tv_code_login(self):
-		"""Prihlásenie cez kód (rovnako ako Smart TV appka) - bez captchy, bez prehliadača na krabici.
+		"""Sign-in by code (like the Smart TV app) - no captcha, no browser on the box.
 
-		1. Používateľ na playlive.net/logcode vygeneruje 6-miestny kód.
-		2. Zadá ho sem.
-		3. Addon cez connectDevice získa session a uloží ju.
+		1. The user generates a 6-digit code on playlive.net/logcode.
+		2. Enters it here.
+		3. The addon gets a session via connectDevice and stores it.
 		"""
 		ready = self.show_info(self._(
 			"Sign in with a code - no browser needed on this device.\n\n"
@@ -146,7 +144,7 @@ class PlayLiveContentProvider(CommonContentProvider):
 		self.refresh_screen(parent=True)
 
 	# ##################################################################################################################
-	# Môj účet
+	# My account
 	# ##################################################################################################################
 
 	def list_account(self):
@@ -298,7 +296,7 @@ class PlayLiveContentProvider(CommonContentProvider):
 
 		info_labels = {'title': item['title'], 'plot': self._plot(item)}
 
-		# ak má používateľ session, ponúkneme prehratie prenosu
+		# when the user has a session, offer playing the broadcast
 		if self._session():
 			self.add_video(self._("Play broadcast"), item.get('img'), info_labels, download=False,
 			               cmd=self.play_stream, product_id=item['id'])
@@ -378,7 +376,7 @@ class PlayLiveContentProvider(CommonContentProvider):
 	# ##################################################################################################################
 
 	def get_dash_info(self, stream_key):
-		"""Vráti informácie pre DashHTTPRequestHandler - URL manifestu a licenčnú konfiguráciu."""
+		"""Returns the data for DashHTTPRequestHandler - manifest URL and license configuration."""
 		info = {
 			'url': stream_key['url'],
 			'bandwidth': stream_key.get('bandwidth'),
@@ -417,7 +415,7 @@ class PlayLiveContentProvider(CommonContentProvider):
 	# ##################################################################################################################
 
 	def resolve_dash_streams(self, manifest_url, license_url, sessid, title=''):
-		"""Rozlíši DASH streamy a pridá ich na prehrávanie."""
+		"""Resolves the DASH streams and adds them for playback."""
 		streams = self.get_dash_streams(manifest_url, max_bitrate=self.get_setting('max_bitrate'))
 		if not streams:
 			return False
@@ -442,7 +440,7 @@ class PlayLiveContentProvider(CommonContentProvider):
 	# ##################################################################################################################
 
 	def play_stream(self, product_id):
-		"""Prehrá platený prenos - zavolá /product/watch a spustí DASH stream."""
+		"""Plays a paid broadcast - calls /product/watch and starts the DASH stream."""
 		session = self._session()
 		if not session:
 			self.show_info(self._("Sign in first - use \"Sign in with a code\" in the menu."), noexit=True)
@@ -477,7 +475,7 @@ class PlayLiveContentProvider(CommonContentProvider):
 			self.show_error(self._("No license URL received. The stream cannot be played."))
 			return
 
-		# len server - cesta aj query obsahujú prístupový token (wmt:...JWT)
+		# server only - the path and query contain the access token (wmt:...JWT)
 		self.log_info("Playing stream from: %s" % (mpd_url.split('/')[2] if mpd_url.count('/') >= 2 else '?'))
 
 		if not self.resolve_dash_streams(mpd_url, license_url, session, title=title):

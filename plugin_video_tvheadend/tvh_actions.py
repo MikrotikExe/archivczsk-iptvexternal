@@ -1,20 +1,16 @@
 # -*- coding: utf-8 -*-
 """
-ActionsMixin — pouzivatelske akcie a servisne triggery Tvheadend pluginu.
+ActionsMixin - user actions and service triggers of the Tvheadend plugin.
 
-Vyclenene z provider.py (refaktor 0.80.0, krok 5). Obsahuje rucne akcie
-z menu Nastavenia (obnova bouquetov, picony, invalidacia cache, cistenie
-404 cache picon) a interne triggery (_maybe_auto_refresh_bouquet,
-_maybe_trigger_exports) volane pri login-e.
+Contains the manual actions of the Settings menu (bouquet refresh, picons, cache
+invalidation, cleaning the picon 404 cache) and internal triggers
+(_maybe_auto_refresh_bouquet, _maybe_trigger_exports) called on login.
 
-Stav (_*_STAMP) su read-only cesty k stamp suborom z _common; metody ich
-iba citaju / zapisuju na disk (os.path.getmtime / open / os.utime), nerebinduju.
-Background vlakna (_bg_*) a picon 404 helpery su nested/lokalne importy
-a cestuju s metodami.
-
-Bez zmeny spravania — iba presun metod.
-
-Kompatibilita: Python 2.7 + Python 3.x
+The state (_*_STAMP) are read-only paths to the stamp files from _common; the
+methods only read / write them on disk (os.path.getmtime / open / os.utime), they
+don't rebind them. Background threads (_bg_*) and the picon 404 helpers are
+nested/local imports and travel with the methods.
+Compatibility: Python 2.7 + Python 3.x
 """
 
 from __future__ import absolute_import, unicode_literals, print_function
@@ -25,8 +21,8 @@ import time
 from ._common import _BOUQUET_REFRESH_STAMP, _EXPORT_TRIGGER_STAMP, _EXPORT_TRIGGER_TTL_SEC
 from .classifier import _invalidate_classify_cache
 
-# Mirror provider: bouquet generator je volitelny (graceful degradacia
-# ak sa .bouquet modul nepodari naimportovat). Akcne metody straz cez
+# mirror of the provider: the bouquet generator is optional (graceful degradation
+# when the .bouquet module fails to import). Action methods guard with
 # `... and TvheadendBouquetXmlEpgGenerator is not None`.
 try:
 	from .bouquet import TvheadendBouquetXmlEpgGenerator
@@ -36,14 +32,14 @@ except Exception:
 
 class ActionsMixin(object):
 	def _maybe_auto_refresh_bouquet(self):
-		"""Automaticky refreshne bouquet ak uplynul nastavený interval.
+		"""Refreshes the bouquet automatically when the set interval has elapsed.
 
-		FIX 0.48: stamp sa zapíše AŽ po úspešnom spustení refreshu.
-		Predtým sa zapísal pred volaním, takže pri zlyhaní (TVH dočasne
-		nedostupný) sa nasledujúci pokus odložil o celý interval —
-		bouquet ostal "navždy" zastaraný. Teraz pri zlyhaní zapíšeme
-		"retry stamp" s krátkym intervalom (5 minút), takže auto-retry
-		zbehne čoskoro keď sa TVH vráti.
+		The stamp is written only AFTER the refresh started successfully.
+		Writing it before the call meant that on a failure (TVH temporarily
+		unavailable) the next attempt was postponed by the whole interval and the
+		bouquet stayed outdated "forever". On a failure a "retry stamp" with a
+		short interval (5 minutes) is written, so the auto-retry runs soon when TVH
+		comes back.
 		"""
 		if self._bouquet_gen is None:
 			return
@@ -57,15 +53,15 @@ class ActionsMixin(object):
 				last = int(os.path.getmtime(_BOUQUET_REFRESH_STAMP))
 			except Exception:
 				pass
-			# Pri retry stamp-e (mtime v budúcnosti vďaka touch trickom by sme
-			# museli komplikovať — držíme to jednoducho: posledný mtime + interval).
+			# with the retry stamp (mtime in the future via a touch trick would be
+			# more complex - keep it simple: last mtime + interval).
 			if last and (now - last) < interval:
 				return
 
-			# Skontroluj TVH PRED volaním refreshu — keď je TVH down,
-			# zmazaj len logically a skús o 5 minút.
+			# check TVH BEFORE calling the refresh - when TVH is down,
+			# only reschedule logically and try in 5 minutes.
 			if not self._check_tvh_silent():
-				# nastav stamp tak, aby ďalší pokus bol o 5 min
+				# set the stamp so the next attempt is in 5 min
 				retry_at = now - interval + 300
 				try:
 					os.utime(_BOUQUET_REFRESH_STAMP, (retry_at, retry_at))
@@ -77,14 +73,12 @@ class ActionsMixin(object):
 						pass
 				return
 
-			# Spusti refresh — task beží na pozadí
-			# FIX 0.70.2 (Juraj): bouquet_settings_changed reťazí refresh_bouquet
-			# → refresh_xmlepg, takže cyklický auto-refresh teraz obnoví aj EPG
-			# (nielen kanály). Predtým volaný refresh_userbouquet_start()
-			# neexistuje v base triede (padal ticho) a EPG nereťazil.
+			# start the refresh - the task runs in the background.
+			# bouquet_settings_changed chains refresh_bouquet -> refresh_xmlepg, so
+			# the cyclic auto-refresh renews the EPG too (not only the channels).
 			try:
 				self._bouquet_gen.bouquet_settings_changed('interval_trigger', None)
-				# úspešne naplánované → stamp je teraz
+				# scheduled successfully -> stamp now
 				try:
 					with open(_BOUQUET_REFRESH_STAMP, 'w') as f:
 						f.write(str(now))
@@ -95,7 +89,7 @@ class ActionsMixin(object):
 					self.log_info('[plugin.tvheadend]auto-refresh bouquet failed: %s' % e)
 				except Exception:
 					pass
-				# retry za 5 min
+				# retry in 5 min
 				retry_at = now - interval + 300
 				try:
 					with open(_BOUQUET_REFRESH_STAMP, 'w') as f:
@@ -106,16 +100,15 @@ class ActionsMixin(object):
 		except Exception:
 			pass
 
-	# FIX 0.58.2: `_maybe_auto_inject_epg` method (~85 LoC) odstránená.
-	# Framework `BouquetXmlEpgGenerator` automaticky volá `refresh_xmlepg()`
-	# každé 4 hodiny v internom bgservice loope + pri každom settings
-	# change. Custom debouncing cez `_EPG_INJECT_STAMP` už nepotrebujeme.
+	# No own EPG auto-inject: the framework `BouquetXmlEpgGenerator` calls
+	# `refresh_xmlepg()` every 4 hours in its internal bgservice loop + on every
+	# settings change.
 
 
 	def _maybe_trigger_exports(self, silent=False):
 		"""
-		Spustí refresh bouquet + EPG na pozadí.
-		Pri silent login-e (HTTP handler) sa spustí max raz za _EXPORT_TRIGGER_TTL_SEC.
+		Starts the bouquet + EPG refresh in the background.
+		On a silent login (HTTP handler) it runs at most once per _EXPORT_TRIGGER_TTL_SEC.
 		"""
 		if self._bouquet_gen is None:
 			return
@@ -130,7 +123,7 @@ class ActionsMixin(object):
 					pass
 				if last and (now - last) < int(_EXPORT_TRIGGER_TTL_SEC):
 					return
-				# Zapíš stamp pred štartom – ochrana proti burst requestom
+				# write the stamp before the start - protection against request bursts
 				try:
 					with open(_EXPORT_TRIGGER_STAMP, 'w') as f:
 						f.write(str(now))
@@ -139,22 +132,16 @@ class ActionsMixin(object):
 			except Exception:
 				return
 
-		# *_start() len naplánujú tasky – neblokujú GUI
-		# FIX 0.70.1 (Juraj): predtým sa volalo refresh_userbouquet_start()
-		# (tá metóda v base BouquetXmlEpgGenerator NEEXISTUJE → padala ticho
-		# do except) + refresh_xmlepg_start() samostatne. Výsledok: EPG sa
-		# často nenaplánoval (zdieľaný bgservice názov tasku + bouquet_refresh_running
-		# flag). Správna framework cesta je bouquet_settings_changed(), ktorá
-		# spoľahlivo reťazí refresh_bouquet → (callback) → refresh_xmlepg.
-		# FIX 1.0.0 (audit): fallback vetva volala refresh_userbouquet_start(),
-		# ktorá vo frameworku neexistuje (a plugin ju už tiež nemá). Ostal len
-		# zmysluplný fallback na refresh_xmlepg_start(), ktorý framework má.
+		# *_start() only schedule tasks - they don't block the GUI.
+		# The right framework path is bouquet_settings_changed(), which reliably
+		# chains refresh_bouquet -> (callback) -> refresh_xmlepg; the fallback is
+		# refresh_xmlepg_start(), which the framework has.
 		try:
 			self._bouquet_gen.bouquet_settings_changed('manual_trigger', None)
 		except Exception as e:
 			try:
 				self.log_error('[Tvheadend.bouquet] bouquet_settings_changed '
-				               'zlyhalo (%s) — skúšam len refresh_xmlepg_start' % e)
+				               'failed (%s) - trying refresh_xmlepg_start only' % e)
 			except Exception:
 				pass
 			try:
@@ -163,27 +150,26 @@ class ActionsMixin(object):
 				pass
 
 	# ------------------------------------------------------------------
-	# Pomocné
+	# Helpers
 	# ------------------------------------------------------------------
 
 
 	def action_tvh_bouquet_refresh(self):
-		"""Manuálne spustí PLNÝ TVH bouquet + XML EPG refresh.
+		"""Manually starts a FULL TVH bouquet + XML EPG refresh.
 
-		FIX 0.59.1 (audit, Juraj): volá override-nutý `refresh_bouquet()`
-		namiesto `refresh_userbouquet_start()` + invaliduje bouquet cache.
+		Calls the overridden `refresh_bouquet()` and invalidates the bouquet cache.
 
-		FIX 0.59.3 (audit, Juraj): plný refresh ako u piconov — pred
-		generovaním zmaže channel cache + staré userbouquet súbory, aby sa
-		zoznam kanálov natiahol čerstvý zo servera a bouquet sa vygeneroval
-		od nuly (nie len prepísal). Predtým keď sa kanály na TVH serveri
-		zmenili (pribudol/ubudol kanál, zmena poradia), refresh mohol nechať
-		staré dáta kvôli channel cache alebo checksum heuristike. Teraz:
-		  1. invalidate channel cache (fresh fetch zo servera)
-		  2. zmaž existujúce TVH userbouquet súbory (.tv + .radio)
-		  3. vyčisti bouquet cache + reset _channels v generatori
-		  4. vygeneruj nanovo cez refresh_bouquet (vrátane download_picons)
-		Beží na pozadí aby UI nezamrzlo.
+		A full refresh like the one for picons - before generating it deletes the
+		channel cache + the old userbouquet files, so the channel list is loaded
+		fresh from the server and the bouquet is generated from scratch (not only
+		overwritten). Otherwise, when the channels on the TVH server changed (a
+		channel added/removed, order changed), the refresh could keep old data
+		because of the channel cache or the checksum heuristic. Steps:
+		    1. invalidate the channel cache (fresh fetch from the server)
+		    2. delete the existing TVH userbouquet files (.tv + .radio)
+		    3. clear the bouquet cache + reset _channels in the generator
+		    4. generate again via refresh_bouquet (including download_picons)
+		Runs in the background so the UI doesn't freeze.
 		"""
 		if not self._check_tvh_silent():
 			self.add_dir(self._("✗ TVH login failed - check settings"),
@@ -198,7 +184,7 @@ class ActionsMixin(object):
 
 			def _bg_full_refresh():
 				try:
-					# 1) Zmaž TVH channel cache — fresh fetch zo servera
+					# 1) delete the TVH channel cache - fresh fetch from the server
 					try:
 						self.tvh.invalidate_channels_cache()
 					except Exception:
@@ -208,9 +194,9 @@ class ActionsMixin(object):
 					except Exception:
 						pass
 
-					# 2) Zmaž existujúce TVH userbouquet súbory aby sa
-					#    vygenerovali od nuly (nie prepísali). Framework
-					#    si ich vytvorí znova v refresh_bouquet.
+					# 2) delete the existing TVH userbouquet files so they are
+					#    generated from scratch (not overwritten). The framework
+					#    creates them again in refresh_bouquet.
 					base = "/etc/enigma2"
 					for fn in ("userbouquet.tvheadend_tv.tv",
 					           "userbouquet.tvheadend_radio.radio",
@@ -225,7 +211,7 @@ class ActionsMixin(object):
 							self.log_error('[Tvheadend.bouquet] full_refresh: '
 							               'cannot remove %s: %s' % (fn, _e))
 
-					# 3) Vyčisti bouquet cache + stamp + reset _channels
+					# 3) clear the bouquet cache + stamp + reset _channels
 					try:
 						if os.path.exists(_BOUQUET_REFRESH_STAMP):
 							os.remove(_BOUQUET_REFRESH_STAMP)
@@ -235,30 +221,28 @@ class ActionsMixin(object):
 						self.save_cached_data('bouquet', {})
 					except Exception:
 						pass
-					# Force fresh načítanie kanálov zo servera. load_channel_list
-					# je teraz atomické (FIX 0.59.7) — buduje lokálne a priradí
-					# naraz, takže nehrozí race s prázdnym _channels.
+					# force a fresh load of the channels from the server. load_channel_list
+					# is atomic - it builds locally and assigns at once, so there is no
+					# race with an empty _channels.
 					try:
 						self._bouquet_gen.load_channel_list()
 					except Exception:
 						pass
 
-					# 4) Vygeneruj nanovo (vrátane download_picons)
+					# 4) generate again (including download_picons)
 					self._bouquet_gen.refresh_bouquet()
 
-					# 5) FIX 0.70.1 (Juraj): manuálny full refresh predtým NEvolal
-					# EPG injekciu — generoval len kanály/picony, takže userbouquet
-					# zostal bez EPG. Automatický framework reťazí refresh_xmlepg
-					# po refresh_bouquet cez callback, ale táto ručná cesta ho
-					# obchádza. Doplnené explicitné volanie (force=True, lebo
-					# checksum sa nemusel zmeniť).
+					# 5) the manual full refresh must trigger the EPG injection too - the
+					# automatic framework chains refresh_xmlepg after refresh_bouquet via a
+					# callback, but this manual path bypasses it. Explicit call
+					# (force=True, because the checksum may not have changed).
 					try:
 						self._bouquet_gen.refresh_xmlepg(force=True)
-						self.log_info('[Tvheadend.bouquet] full_refresh: XML EPG injekcia dokončená')
+						self.log_info('[Tvheadend.bouquet] full_refresh: XML EPG injection finished')
 					except Exception as _epg_e:
-						self.log_error('[Tvheadend.bouquet] full_refresh: EPG injekcia zlyhala: %s' % _epg_e)
+						self.log_error('[Tvheadend.bouquet] full_refresh: EPG injection failed: %s' % _epg_e)
 
-					# Zapíš nový stamp
+					# write a new stamp
 					try:
 						with open(_BOUQUET_REFRESH_STAMP, 'w') as f:
 							f.write(str(int(time.time())))
@@ -289,50 +273,40 @@ class ActionsMixin(object):
 
 
 	def action_tvh_picons(self):
-		"""Manuálne spustí stiahnutie TVH piconov.
+		"""Manually starts the download of the TVH picons.
 
-		FIX 0.57.0 (skyjet PR #22 review #11-#14): pre 0.57.0 picon flow
-		má dva paralelné kanály:
-		  1) /tmp/ cache pre internal menu rendering cez make_icon_url()
-		     — sťahuje TVH imagecache do /tmp/ cez init_picons_async().
-		  2) /usr/share/enigma2/picon/ pre E2 skin-y cez framework
-		     BouquetGeneratorTemplate.download_picons() — volá sa
-		     z BouquetXmlEpgGenerator.run() pri bouquet refresh-e.
+		The picon flow has two parallel channels:
+		    1) /tmp/ cache for the internal menu rendering via make_icon_url()
+		          - downloads the TVH imagecache to /tmp/ via init_picons_async().
+		    2) /usr/share/enigma2/picon/ for the E2 skins via the bouquet refresh
+		          (_remap_picons_to_bouquet in _bouquet_picons.py).
 
-		Manuálna akcia spustí oboje — (1) priamo cez init_picons_async,
-		(2) force bouquet refresh ktorý framework picon download triggerne
-		v background thread.
+		The manual action starts both - (1) directly via init_picons_async,
+		(2) a forced bouquet refresh, which downloads the picons in a background thread.
 
-		FIX 0.59.1 (audit, Juraj): kanál (2) predtým volal
-		`refresh_userbouquet_start()` + `save_cached_data('bouquet', {})`,
-		ale to nespoľahlivo spúšťalo framework `download_picons`. Ak boli
-		picon súbory zmazané z /usr/share/enigma2/picon/ ale channel
-		checksum sa nezmenil, framework `refresh_bouquet` preskočil
-		generovanie (a teda aj download_picons), takže Enigma2 picon dir
-		zostal prázdny. (Reprodukované: zmazanie /usr/share/enigma2/picon/
-		→ akcia "Stiahnuť TVH picony" → "Nothing to download" → picony
-		sa neobjavili, kým sa nespravil VYP/ZAP auto-generovania.)
-		Oprava: invaliduje sa cache + volá sa priamo override-nutý
-		`refresh_bouquet()` (nie `refresh_userbouquet_start`), ktorý
-		spoľahlivo prejde generovaním vrátane download_picons stage.
-		Tým sa zachová správne SRP-based pomenovanie piconov (rovnaký
-		kód ako pri auto-generovaní), takže picony vždy sedia s userbouquet.
+		The bouquet cache is invalidated and the overridden `refresh_bouquet()` is
+		called directly - otherwise, when the picon files were deleted from
+		/usr/share/enigma2/picon/ but the channel checksum didn't change, the
+		framework `refresh_bouquet` skipped the generation (and so the picon
+		download) and the Enigma2 picon dir stayed empty. This keeps the correct
+		SRP-based picon naming (the same code as in the auto-generation), so the
+		picons always match the userbouquet.
 		"""
 		if not self._check_tvh_silent():
 			self.add_dir(self._("✗ TVH login failed - check settings"),
 			             cmd=self.settings_menu)
 			return
 		try:
-			# FIX 1.0.2: cerstvy zoznam kanalov (nove kanaly v TVH), inak by
-			# sa bouquet aj picony generovali z cache (HTSP meta az 10 min)
+			# fresh channel list (new channels in TVH), otherwise the bouquet and
+			# the picons would be generated from the cache (HTSP meta up to 10 min)
 			try:
 				self.tvh.invalidate_channels_cache()
 			except Exception:
 				pass
-			# (1) /tmp/ cache update pre menu rendering
+			# (1) /tmp/ cache update for the menu rendering
 			self.tvh.init_picons_async()
 
-			# (2) Framework picon download — len ak enable_picons=true
+			# (2) bouquet picon download - only when enable_picons=true
 			if self._bouquet_gen is None and TvheadendBouquetXmlEpgGenerator is not None:
 				try:
 					self._bouquet_gen = TvheadendBouquetXmlEpgGenerator(self)
@@ -341,21 +315,19 @@ class ActionsMixin(object):
 			if (self._bouquet_gen is not None
 			    and self._bouquet_gen.get_setting('enable_picons')):
 				try:
-					# Invaliduj bouquet cache aby framework refresh_bouquet
-					# vždy reálne prebehol (vrátane download_picons stage),
-					# aj keď sa channel checksum nezmenil. Bez tohto framework
-					# SKIP-ne generovanie ak cks.get(channel_type) == checksum.
+					# invalidate the bouquet cache so the framework refresh_bouquet
+					# really runs (including the picon stage), even when the channel
+					# checksum didn't change. Without it the framework SKIPS the
+					# generation when cks.get(channel_type) == checksum.
 					try:
 						self.log_debug('[Tvheadend.debug] invalidating bouquet cache to force regenerate')
 						self.save_cached_data('bouquet', {})
 					except Exception as _e:
 						self.log_debug('[Tvheadend.debug] cache invalidation failed: %s' % _e)
 
-					# FIX 0.59.1: volaj priamo refresh_bouquet() (náš override),
-					# nie refresh_userbouquet_start(). refresh_bouquet je tá
-					# framework metóda ktorá generuje userbouquet + spúšťa
-					# download_picons keď enable_picons=True. Spustíme ju v
-					# background thread aby UI nezamrzlo.
+					# call refresh_bouquet() (our override) directly - it generates
+					# the userbouquet + downloads the picons when enable_picons=True.
+					# Run in a background thread so the UI doesn't freeze.
 					import threading as _threading
 
 					def _bg_refresh():
@@ -382,8 +354,8 @@ class ActionsMixin(object):
 				                    "(framework download disabled — enable 'Automatically "
 				                    "download picons' in Userbouquet settings)"),
 				             cmd=self.settings_menu)
-			# FIX 0.48j: logy idú cez print() do /tmp/archivCZSK.log,
-			# nie do vlastného súboru
+			# logs go to /tmp/archivCZSK.log via the framework,
+			# not to an own file
 			self.add_dir(self._("Progress: see /tmp/archivCZSK.log "
 			                    "(filter '[plugin.tvheadend')"),
 			             cmd=self.settings_menu)
@@ -392,17 +364,17 @@ class ActionsMixin(object):
 			             cmd=self.settings_menu)
 		self.add_dir(self._("« Back"), cmd=self.settings_menu)
 
-	# FIX 0.58.2: `action_tvh_inject_epg` (manual EPG injection) odstránená
-	# — framework `BouquetXmlEpgGenerator` triggeruje EPG inject po každom
-	# bouquet refresh, takže `action_tvh_bouquet_refresh` robí oboje.
+	# No manual EPG injection action - the framework `BouquetXmlEpgGenerator`
+	# triggers the EPG inject after every bouquet refresh, so
+	# `action_tvh_bouquet_refresh` does both.
 
 
 	def action_tvh_invalidate_cache(self):
-		"""Zmaže TVH channel cache - užitočné po pridaní/zmene kanálov v TVH."""
+		"""Deletes the TVH channel cache - useful after adding/changing channels in TVH."""
 		try:
 			self.tvh.invalidate_channels_cache()
-			# FIX 0.49: zruš aj DVR klasifikačnú cache (jej obsah by inak
-			# 60s ostal stale aj keď kanály sa zmenili)
+			# clear the DVR classification cache too (otherwise its content would stay
+			# stale for 60s even though the channels changed)
 			try:
 				_invalidate_classify_cache()
 			except Exception:
@@ -418,10 +390,10 @@ class ActionsMixin(object):
 
 
 	def action_clear_picon_404_cache(self):
-		"""FIX 0.48b: Vyčistí 404 negatívnu cache pre picony.
+		"""Clears the picon 404 negative cache.
 
-		Použiteľné keď užívateľ v TVH webUI opraví broken kanál icony
-		a chce ich teraz znova stiahnuť bez čakania na 1h auto-expire.
+		Useful when the user fixes broken channel icons in the TVH webUI and wants
+		to download them again now without waiting for the 1h auto-expire.
 		"""
 		try:
 			from ._picons import _picon_404_clear, _picon_404_count
@@ -431,7 +403,7 @@ class ActionsMixin(object):
 			             % before, cmd=self.settings_menu)
 			self.add_dir(self._("Next picon refresh will retry all broken icons"),
 			             cmd=self.settings_menu)
-			# Hneď spusti retry na pozadí
+			# start the retry in the background right away
 			try:
 				self.tvh.init_picons_async()
 				self.add_dir(self._("✓ Picon download retry triggered in background"),
@@ -445,24 +417,20 @@ class ActionsMixin(object):
 
 
 	def action_tvh_picons_full_refresh(self):
-		"""Plný refresh piconov: zmaže CELÝ balík TVH piconov a stiahne ho nanovo.
+		"""Full picon refresh: deletes the WHOLE set of TVH picons and downloads it again.
 
-		FIX 0.59.2 (audit, Juraj): pôvodná verzia mazala len picony, ktorých
-		service ref bol v AKTUÁLNOM userbouquete.
-
-		FIX 1.0.2 (Juraj): to nestačilo. Keď sa v Tvheadende pridal kanál a
-		ostatné sa posunuli, staré picony patrili k refom, ktoré už v bouquete
-		neboli (alebo naopak k refom, ktoré teraz patria inému kanálu), a
-		"obnova" ich nechala na disku. Teraz:
-		  1. invaliduje channel cache (HTTP aj HTSP metadáta) — čerstvý zoznam
-		  2. zmaže /tmp imagecache + 404 cache
-		  3. označí _picon_wipe_pending → refresh_bouquet po vygenerovaní
-		     bouquetu zmaže VŠETKY picony tohto doplnku podľa TID/ONID/NS
-		     v mene súboru (_wipe_tvh_picons) a _remap_picons_to_bouquet
-		     stiahne celý balík nanovo pod menami z čerstvého bouquetu.
-		Picony iných doplnkov / satelitné ostávajú nedotknuté. Kombinácia so
-		stabilnými SID (_bouquet_sids.py) znamená, že po tomto kroku už
-		picony nemajú dôvod sa posunúť.
+		Deleting only the picons whose service ref is in the CURRENT userbouquet
+		isn't enough: when a channel was added in Tvheadend and the others shifted,
+		the old picons belonged to refs no longer in the bouquet (or to refs that now
+		belong to another channel) and a "refresh" left them on disk. Steps:
+		    1. invalidate the channel cache (HTTP and HTSP metadata) - fresh list
+		    2. delete the /tmp imagecache + the 404 cache
+		    3. set _picon_wipe_pending -> after generating the bouquet refresh_bouquet
+		          deletes ALL picons of this addon by TID/ONID/NS in the file name
+		          (_wipe_tvh_picons) and _remap_picons_to_bouquet downloads the whole set
+		          again under the names from the fresh bouquet.
+		Picons of other addons / satellite stay untouched. Combined with the stable
+		SIDs (_bouquet_sids.py) the picons have no reason to shift after this step.
 		"""
 		if not self._check_tvh_silent():
 			self.add_dir(self._("✗ TVH login failed - check settings"),
@@ -493,7 +461,7 @@ class ActionsMixin(object):
 
 			def _bg_full_refresh():
 				try:
-					# 1) cerstvy zoznam kanalov (aj HTSP metadata)
+					# 1) fresh channel list (HTSP metadata too)
 					try:
 						self.tvh.invalidate_channels_cache()
 					except Exception:
@@ -503,7 +471,7 @@ class ActionsMixin(object):
 					except Exception:
 						pass
 
-					# 2) interna /tmp cache + 404 cache
+					# 2) internal /tmp cache + 404 cache
 					try:
 						cache_dir = self.tvh._img_cache_dir
 						if os.path.isdir(cache_dir):
@@ -521,7 +489,7 @@ class ActionsMixin(object):
 					except Exception:
 						pass
 
-					# 3) plny wipe + regenerovanie + stiahnutie
+					# 3) full wipe + regeneration + download
 					self._bouquet_gen._picon_wipe_pending = True
 					try:
 						self.save_cached_data('bouquet', {})

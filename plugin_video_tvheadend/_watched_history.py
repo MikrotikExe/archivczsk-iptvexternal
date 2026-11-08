@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
 """
-Watched-history storage pre TvheadendContentProvider.
+Watched-history storage for TvheadendContentProvider.
 
-Vyčlenené z provider.py (refaktor 0.73.0, krok 1/6) — čisté modul-level
-funkcie bez závislosti na provider inštancii. Sleduje otvorené DVR nahrávky,
-resume pozíciu a "fully watched" marker. Stav je persistent JSON v data dir-u.
+Pure module-level functions without a dependency on the provider instance. Tracks
+opened DVR recordings, the resume position and the "fully watched" marker. The
+state is a persistent JSON in the data dir.
 
-Kompatibilita: Python 2.7 + Python 3.x
+Compatibility: Python 2.7 + Python 3.x
 """
 
 from __future__ import absolute_import, unicode_literals, print_function
@@ -16,51 +16,51 @@ import time
 
 from ._paths import data_path
 
-# FIX 0.52beta: persistent JSON storage pre "posledné sledované" history.
-# FIX 0.55beta: rozšírené o resume position + duration tracking (sosáč-style).
-# Plugin sleduje ktoré DVR entries užívateľ otvoril, kedy, a kde skončil
-# v prehrávaní — aby mohol pokračovať od poslednej pozície a zobraziť
-# hviezdičkový marker pri už pozretých nahrávkach v archive listing-u.
+# Persistent JSON storage of the "recently watched" history with resume position
+# + duration tracking.
+# The plugin tracks which DVR entries the user opened, when, and where the playback
+# stopped - so it can continue from the last position and show a star marker at
+# already watched recordings in the archive listing.
 #
-# Štruktúra (0.55beta forward-compatible upgrade z 0.52beta):
+# Structure:
 #   {'<entry_uuid>': {
-#       'ts':          <epoch>,    # kedy bola entry naposledy otvorená
+#       'ts':          <epoch>,    # when the entry was last opened
 #       'title':       '...',
 #       'subtitle':    '...',
 #       'channelname': '...',
 #       'start_real':  <epoch>,
-#       'position':    <int seconds>,  # 0.55beta: kde sa playback zastavil
-#       'duration':    <int seconds>,  # 0.55beta: celková dĺžka
+#       'position':    <int seconds>,  # where the playback stopped
+#       'duration':    <int seconds>,  # total length
 #     }, ...}
 #
-# Pre entries z 0.52-0.54beta (bez position/duration) sa polia doplnia
-# pri prvom save a chýbajúce keys vrátia None — žiadne dáta sa nezahodia,
-# žiadny migration step required.
+# For old entries (without position/duration) the fields are added on the first
+# save and missing keys return None - no data is dropped, no migration step is
+# needed.
 #
-# Limit: 50 najnovších entries (FIFO discard). Pri reštarte E2 stav prežíva.
+# Limit: the 50 newest entries (FIFO discard). The state survives an E2 restart.
 _WATCHED_HISTORY_PATH = data_path("watched_history.json")
 _WATCHED_HISTORY_MAX = 50
 
-# 0.55beta thresholds (sosáč-style):
-#   _WATCHED_MARK_PCT — pri ≥80 % pozretia zobraz hviezdičku v listingu
-#   _WATCHED_AUTO_CLEAR_DEFAULT_PCT — pri ≥95 % auto-clear position (film
-#     dohraný, pri ďalšom play sa pustí od začiatku, ale marker zostane)
+# thresholds:
+#   _WATCHED_MARK_PCT - at >=80 % watched show the star in the listing
+#   _WATCHED_AUTO_CLEAR_DEFAULT_PCT - at >=95 % auto-clear the position (the film
+#     is finished, the next play starts from the beginning, but the marker stays)
 _WATCHED_MARK_PCT = 80
 _WATCHED_AUTO_CLEAR_DEFAULT_PCT = 95
 
-# FIX 1.0.0 (audit): in-memory cache nad JSON súborom.
-# Predtým sa súbor otváral a parsoval pri KAŽDOM volaní. Pri vykreslení
-# archívu volá _append_watch_markers() na každú položku _is_fully_watched()
-# aj _get_watched_position() — teda 2 čítania z disku + 2× json.load na
-# jednu nahrávku. Pri 300-položkovom zozname to bolo 600 parsovaní JSON-u
-# na jedno otvorenie menu, čo je na slabom boxe citeľné.
-# Cache sa invaliduje podľa mtime + veľkosti súboru, takže zmena spravená
-# iným procesom sa aj tak prejaví.
+# In-memory cache over the JSON file.
+# Without it the file was opened and parsed on EVERY call. When the archive is
+# rendered, _append_watch_markers() calls _is_fully_watched() and
+# _get_watched_position() for every item - 2 disk reads + 2x json.load per
+# recording. With a 300 item list that was 600 JSON parses per menu opening,
+# which is noticeable on a weak box.
+# The cache is invalidated by the mtime + size of the file, so a change made by
+# another process still shows up.
 _CACHE = {'stat': None, 'data': None}
 
 
 def _load_watched_history():
-	"""Načítaj JSON s watched history. Pri chybe vráti prázdny dict."""
+	"""Loads the watched history JSON. Returns an empty dict on error."""
 	try:
 		import json
 		try:
@@ -84,8 +84,8 @@ def _load_watched_history():
 
 
 def _save_watched_history(history):
-	"""Atomic write JSON s watched history. Silent fail (TVH plugin nemá
-	hlásiť chyby pri tracking-u — to je nepriamy feature)."""
+	"""Atomic write of the watched history JSON. Silent fail (the TVH plugin must
+	not report errors of the tracking - it is a side feature)."""
 	try:
 		import json
 		tmp = _WATCHED_HISTORY_PATH + '.tmp'
@@ -97,8 +97,8 @@ def _save_watched_history(history):
 			if os.path.exists(_WATCHED_HISTORY_PATH):
 				os.remove(_WATCHED_HISTORY_PATH)
 			os.rename(tmp, _WATCHED_HISTORY_PATH)
-		# Drž cache v súlade so zapísaným stavom (inak by ďalšie čítanie
-		# vrátilo starý obsah až do zmeny mtime).
+		# keep the cache in sync with the written state (otherwise the next read
+		# would return the old content until the mtime changes).
 		try:
 			st = os.stat(_WATCHED_HISTORY_PATH)
 			_CACHE['stat'] = (st.st_mtime, st.st_size)
@@ -112,20 +112,20 @@ def _save_watched_history(history):
 
 
 def _track_watched(entry):
-	"""FIX 0.52beta: zapíš DVR entry do watched history. Volaná z
-	play_dvr() pri každom otvorení nahrávky.
+	"""Writes the DVR entry into the watched history. Called from play_dvr() on
+	every opening of a recording.
 
-	Idempotent — ak entry už v history, len aktualizuje timestamp (a
-	zachová existujúce position/duration ak boli zaznamenané pri
-	predošlom skončení playback-u). Limit 50 najnovších; staršie sa
-	odstránia pri save keď dict prekročí limit.
+	Idempotent - when the entry is already in the history, only the timestamp is
+	updated (and the existing position/duration recorded at the previous end of
+	playback is kept). Limit: the 50 newest; older ones are removed on save when
+	the dict exceeds the limit.
 	"""
 	uuid = entry.get('uuid')
 	if not uuid:
 		return
 	try:
 		history = _load_watched_history()
-		# Forward-compatible: zachovaj existujúce position/duration ak sú
+		# forward-compatible: keep the existing position/duration if any
 		existing = history.get(uuid, {}) if isinstance(history.get(uuid), dict) else {}
 		history[uuid] = {
 			'ts': int(time.time()),
@@ -133,12 +133,12 @@ def _track_watched(entry):
 			'subtitle': entry.get('disp_subtitle') or '',
 			'channelname': entry.get('channelname') or '',
 			'start_real': entry.get('start_real') or 0,
-			# 0.55beta — zachovaj predošlú resume pozíciu, ak nie je
-			# žiadna tak None
+			# keep the previous resume position, None when there is
+			# none
 			'position': existing.get('position'),
 			'duration': existing.get('duration'),
 		}
-		# Trim na _WATCHED_HISTORY_MAX najnovších
+		# trim to the _WATCHED_HISTORY_MAX newest
 		if len(history) > _WATCHED_HISTORY_MAX:
 			sorted_items = sorted(history.items(),
 			                      key=lambda kv: kv[1].get('ts', 0),
@@ -150,9 +150,9 @@ def _track_watched(entry):
 
 
 def _get_watched_position(uuid):
-	"""FIX 0.55beta: vráti (position, duration) pre entry, alebo
-	(None, None) ak entry nie je v history alebo nemá zaznamenanú
-	pozíciu. Position a duration sú v sekundách (int) alebo None.
+	"""Returns (position, duration) for the entry, or (None, None) when the entry
+	isn't in the history or has no recorded position. Position and duration are
+	in seconds (int) or None.
 	"""
 	if not uuid:
 		return (None, None)
@@ -167,16 +167,16 @@ def _get_watched_position(uuid):
 
 
 def _set_watched_position(entry, position, duration):
-	"""FIX 0.55beta: zapíš resume position pre entry. Volaná z stats()
-	handler-a pri end/next playback eventu.
+	"""Writes the resume position for the entry. Called from the stats() handler
+	on the end/next playback event.
 
-	Auto-clear semantika: ak position prekročí _WATCHED_AUTO_CLEAR_DEFAULT_PCT
-	z duration, position sa vynuluje (film dohraný, nemá zmysel resume-ovať
-	posledné 5 % titulkov/credits). Marker v listingu zostane lebo ide nad
-	_WATCHED_MARK_PCT threshold.
+	Auto-clear semantics: when the position exceeds _WATCHED_AUTO_CLEAR_DEFAULT_PCT
+	of the duration, the position is reset (the film is finished, no point resuming
+	the last 5 % of credits). The marker in the listing stays because it is above
+	the _WATCHED_MARK_PCT threshold.
 
-	Position-only persist (žiadny title/subtitle update) — to robí
-	_track_watched pri play_dvr() otvorení.
+	Position-only persist (no title/subtitle update) - that is done by
+	_track_watched on the play_dvr() opening.
 	"""
 	uuid = entry.get('uuid') if isinstance(entry, dict) else None
 	if not uuid:
@@ -190,8 +190,8 @@ def _set_watched_position(entry, position, duration):
 		history = _load_watched_history()
 		rec = history.get(uuid)
 		if not isinstance(rec, dict):
-			# Entry nebola v history — vytvor minimálny záznam aby sa pri
-			# ďalšom play vedelo, že existuje resume pozícia.
+			# the entry wasn't in the history - create a minimal record so the next
+			# play knows a resume position exists.
 			rec = {
 				'ts': int(time.time()),
 				'title': entry.get('disp_title') or '',
@@ -200,15 +200,15 @@ def _set_watched_position(entry, position, duration):
 				'start_real': entry.get('start_real') or 0,
 			}
 			history[uuid] = rec
-		# Auto-clear ak >= 95 % (film dohraný) — pozícia 0, ale duration
-		# si zachováme aby _is_fully_watched mohla vrátiť True a marker
-		# v listingu sa zobrazil.
+		# auto-clear at >= 95 % (film finished) - position 0, but the duration is
+		# kept so that _is_fully_watched can return True and the marker in the
+		# listing is shown.
 		if dur > 0 and pos >= (dur * _WATCHED_AUTO_CLEAR_DEFAULT_PCT) // 100:
 			rec['position'] = 0
 		else:
 			rec['position'] = pos
 		rec['duration'] = dur if dur > 0 else rec.get('duration')
-		# Aktualizuj timestamp aby entry vyplávala v recently_watched
+		# update the timestamp so the entry surfaces in recently_watched
 		rec['ts'] = int(time.time())
 		_save_watched_history(history)
 	except Exception:
@@ -216,12 +216,12 @@ def _set_watched_position(entry, position, duration):
 
 
 def _is_fully_watched(uuid):
-	"""FIX 0.55beta: vráti True ak entry má position alebo duration
-	naznačujúcu že bola pozretá nad _WATCHED_MARK_PCT (default 80 %)
-	hranicu — používa sa pre hviezdičkový marker v listingu.
+	"""Returns True when the entry has a position or duration indicating it was
+	watched above the _WATCHED_MARK_PCT (default 80 %) threshold - used for the
+	star marker in the listing.
 
-	Špeciál: ak position == 0 ale duration > 0 (auto-cleared after 95 %),
-	entry je tiež považovaná za pozretú (marker sa zobrazí).
+	Special case: when position == 0 but duration > 0 (auto-cleared after 95 %),
+	the entry is considered watched too (the marker is shown).
 	"""
 	if not uuid:
 		return False
@@ -234,12 +234,12 @@ def _is_fully_watched(uuid):
 		dur = rec.get('duration')
 		if not dur or dur <= 0:
 			return False
-		# Auto-cleared (95 %+) → marker show
+		# auto-cleared (95 %+) -> show the marker
 		if pos == 0 and rec.get('ts'):
-			# Heuristika: position==0 a record existuje s duration → bola
-			# auto-cleared (a teda dosiahla 95 %+). True positive.
-			# (Pred 0.55beta entries nemajú duration, dostane sa sem
-			# len keď bol playback zaznamenaný v 0.55beta+ formáte.)
+			# heuristic: position==0 and a record with duration exists -> it was
+			# auto-cleared (so it reached 95 %+). True positive.
+			# (old entries have no duration; this is reached only when the playback
+			# was recorded in the current format.)
 			return True
 		if pos is None:
 			return False

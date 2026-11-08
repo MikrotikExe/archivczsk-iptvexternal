@@ -1,13 +1,10 @@
 # -*- coding: utf-8 -*-
 """
-LiveMixin — zive vysielanie (TV + radio) a prehravanie kanalov.
+LiveMixin - live broadcasting (TV + radio) and channel playback.
 
-Vyclenene z provider.py (refaktor 0.80.0, krok 4). Mix sa pripaja do
-TvheadendContentProvider cez dedicnost; odkazy na self.* sa riesia za behu.
-
-Bez zmeny spravania — iba presun metod.
-
-Kompatibilita: Python 2.7 + Python 3.x
+The mixin is attached to TvheadendContentProvider via inheritance; self.*
+references are resolved at runtime.
+Compatibility: Python 2.7 + Python 3.x
 """
 
 from __future__ import absolute_import, unicode_literals, print_function
@@ -21,21 +18,21 @@ from ._common import _norm_name, _tag_sort_key
 class LiveMixin(object):
 	def live_root(self):
 		if not self._check_tvh_silent():
-			# FIX 0.48h: rozlíšenie stavov + retry položka pri transient failure
+			# distinguish the states + a retry item on a transient failure
 			_, reason, err = self.get_tvh_state()
 			if reason == 'unreachable':
 				self.add_dir(
 					self._("⟳ TVH temporarily unreachable — tap to retry"),
 					cmd=self.action_retry_tvh_root,
 					info_labels={'title': self._("Retry TVH")})
-				# FIX 0.50beta: hint → skip raw error (čistejšie UI)
+				# hint -> skip the raw error (cleaner UI)
 				hint = self._guess_tvh_error_hint(err)
 				if hint:
 					self.add_dir(hint,
 					             cmd=self.settings_menu,
 					             info_labels={'title': self._("Open settings")})
 				else:
-					# FIX 0.48i: full multi-line error namiesto len err[:80]
+					# full multi-line error instead of err[:80] only
 					self._render_tvh_error_lines(err)
 			else:
 				self.add_dir(
@@ -49,8 +46,8 @@ class LiveMixin(object):
 		try:
 			tags = self.tvh.get_tags()
 		except Exception:
-			# FIX 0.48h: nezostať s len "All" tichom — invaliduj cache (lebo
-			# get_tags zlyhalo aj keď check_login pred chvíľou OK) a ponúkni retry
+			# don't stay with a silent "All" only - invalidate the cache (get_tags failed
+			# even though check_login was OK a moment ago) and offer a retry
 			try:
 				self._invalidate_tvh_login_cache()
 			except Exception:
@@ -72,21 +69,21 @@ class LiveMixin(object):
 
 	def live_channels(self, cat_id=''):
 		if not self._check_tvh_silent():
-			# FIX 0.48h: namiesto tichého prázdneho zoznamu ponúkni retry
+			# instead of a silent empty list offer a retry
 			_, reason, err = self.get_tvh_state()
 			if reason == 'unreachable':
 				self.add_dir(
 					self._("⟳ TVH unreachable — tap to retry"),
 					cmd=self.action_retry_tvh_root,
 					info_labels={'title': self._("Retry TVH")})
-				# FIX 0.48i: zobraz aj underlying error pre diagnostiku
+				# show the underlying error for diagnostics too
 				self._render_tvh_error_lines(err)
 			return
 
 		try:
 			channels = self.tvh.get_channels_by_tag(cat_id) if cat_id else self.tvh.get_channels()
 		except Exception:
-			# FIX 0.48h: rovnaký pattern — invaliduj cache + ponúkni retry
+			# the same pattern - invalidate the cache + offer a retry
 			if self._add_connlimit_notice():
 				return
 			try:
@@ -130,7 +127,7 @@ class LiveMixin(object):
 			event = epgnow.get(ch_uuid) if isinstance(epgnow, dict) else None
 			info  = self._live_info_labels(channel_name, event)
 
-			# EPG titul vedľa názvu kanála (štýl iVysilani)
+			# EPG title next to the channel name (iVysilani style)
 			display_title = channel_name
 			try:
 				epg_title = (event.get('title') if isinstance(event, dict) else None) or ''
@@ -173,18 +170,15 @@ class LiveMixin(object):
 			except Exception:
 				pass
 
-		# 0.72.0: ak je in-app prehrávač = DVB (inapp_player=1), vynúť native
-		# DVB player (forced_player=1) → HW demux → DVB titulky. "Default" (0)
-		# necháva frameworkový prehrávač. DVB vyžaduje BASIC auth na serveri.
+		# with the DVB player selected, force the native DVB player (forced_player=1)
+		# -> HW demux -> DVB subtitles. Otherwise the framework player is used.
+		# DVB requires BASIC auth on the server.
 		play_settings = self._player_settings()
-		try:
-			if str(self.get_setting('inapp_player')).strip() == '1':
-				play_settings = dict(play_settings)
-				play_settings['forced_player'] = 1   # int! framework robi eServiceReference(stype,...)
-				self.log_info('[Tvheadend] live in-app: forced_player=1 '
-				              '(native DVB, DVB subtitles)')
-		except Exception:
-			pass
+		if self._dvb_player_selected():
+			play_settings = dict(play_settings)
+			play_settings['forced_player'] = 1   # int! the framework does eServiceReference(stype,...)
+			self.log_info('[Tvheadend] live in-app: forced_player=1 '
+			              '(native DVB, DVB subtitles)')
 
 		self.add_play(
 			play_title, url,
@@ -195,7 +189,7 @@ class LiveMixin(object):
 		)
 
 	# ------------------------------------------------------------------
-	# ARCHÍV (DVR)
+	# ARCHIVE (DVR)
 	# ------------------------------------------------------------------
 
 
@@ -217,16 +211,15 @@ class LiveMixin(object):
 
 
 	def get_url_by_channel_key(self, channel_uuid):
-		# FIX 0.48: light-weight login namiesto plného login(silent=True).
-		# Plný login zbytočne spúšťa cleanup, picon worker, bouquet refresh
-		# check — to všetko pri každom playback-u.
+		# light-weight login instead of a full login(silent=True). A full login
+		# needlessly starts the cleanup, picon worker and bouquet refresh check -
+		# all of that on every playback.
 		#
-		# FIX 0.57.0 (skyjet PR #22 review #10): vstup je teraz plain
-		# channel UUID (framework PlayliveTVHTTPRequestHandler.decode_channel_key()
-		# robí base64 decode v handler-i). Predtým bol vstup base64-encoded
-		# key a metoda robila vlastný decode block.
+		# The input is a plain channel UUID (the framework
+		# PlayliveTVHTTPRequestHandler.decode_channel_key() does the base64 decode
+		# in the handler).
 		if not self._quick_login_for_http_handler():
-			# TVH momentálne neodpovedá → zatvor HTTP handler s 404
+			# TVH doesn't respond right now -> close the HTTP handler with 404
 			raise AddonErrorException('Tvheadend not reachable')
 
 		channel_uuid = (channel_uuid or '').strip()

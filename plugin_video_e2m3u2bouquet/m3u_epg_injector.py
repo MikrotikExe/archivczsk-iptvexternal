@@ -175,10 +175,10 @@ def inject_epg_into_enigma(provider, xmltv_bytes, log=None,
 	# All keys normalised to TEXT type so Py2 str/unicode mix doesn't
 	# break dict lookup later when matching against XMLTV channel ids.
 	#
-	# FIX 1.0.0: jedno tvg-id môže patriť viacerým service refom (HD/SD
-	# variant s rovnakým EPG id, ten istý kanál vo viacerých kategóriách,
-	# alebo jeden URL s viacerými refmi z bouquetu — `_service_refs`).
-	# Predtým "first-write wins" → EPG dostal len prvý z nich.
+	# One tvg-id may belong to several service refs (HD/SD variant with the same
+	# EPG id, the same channel in several categories, or one URL with several refs
+	# from the bouquet - `_service_refs`). Previously "first write wins" -> only
+	# the first of them got the EPG.
 	id_to_refs = {}
 	for ch in provider.get_all_channels():
 		full_refs = list(ch.get('_service_refs') or [])
@@ -275,7 +275,7 @@ def inject_epg_into_enigma(provider, xmltv_bytes, log=None,
 			# Event tuple: (start, duration, title, short, long, event_type)
 			ev = (int(start), int(duration),
 			      t_native, sd_native, ld_native, 0)
-			# FIX 1.0.0: tie isté eventy do každého refu so zdieľaným tvg-id
+			# the same events into every ref with a shared tvg-id
 			for sref in srefs:
 				events_by_ref.setdefault(sref, []).append(ev)
 			stats['programmes_matched'] += 1

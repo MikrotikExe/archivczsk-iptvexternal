@@ -37,24 +37,24 @@ except ImportError:
 # Regex helpers for M3U parsing
 # -------------------------------------------------
 _EXTINF_ATTR_RE = re.compile(r'([a-zA-Z0-9_-]+)="([^"]*)"')
-# FIX 1.0.0: riadok sa už nedelí na prvej čiarke celého riadku (rozbíjalo
-# atribúty s čiarkou v hodnote, napr. group-title="Kids, Family") — regex
-# vezme len hlavičku `#EXTINF:<dĺžka>` a zvyšok; viď split_extinf().
+# the line is no longer split at the first comma of the whole line (it broke
+# attributes with a comma in the value, e.g. group-title="Kids, Family") - the
+# regex takes only the `#EXTINF:<length>` header and the rest; see split_extinf().
 _EXTINF_HEAD_RE = re.compile(r'^#EXTINF:\s*-?\d*(?:\.\d+)?\s*(.*)$')
 
 # Default HTTP User-Agent (some IPTV providers reject default urllib UA)
 _DEFAULT_UA = 'Mozilla/5.0 (Enigma2; Tvheadend-plugin) M3UProvider/1.0'
 
-# FIX 1.0.0 (K): query parametre, ktorých hodnota sa v logoch maskuje
+# query parameters whose value is masked in the logs
 _SECRET_QUERY_KEYS = ('auth', 'ticket', 'token', 'password', 'pass', 'pwd')
 _SECRET_QUERY_RE = re.compile(
 	r'(?i)\b(' + '|'.join(_SECRET_QUERY_KEYS) + r')=([^&#\s]*)')
 
 
 def mask_url(url):
-	"""Vráti URL bezpečnú do logu: hodnoty auth=/ticket=/token= (a pod.)
-	v query nahradí '***' a userinfo `user:pass@` nahradí `***@`.
-	Nikdy nevyhodí výnimku — pri chybe vráti '<url>'."""
+	"""Returns a URL safe for the log: the values of auth=/ticket=/token= (and the
+	like) in the query are replaced by '***' and the userinfo `user:pass@` by `***@`.
+	Never raises - on error returns '<url>'."""
 	if not url:
 		return ''
 	try:
@@ -77,14 +77,14 @@ def mask_url(url):
 
 
 def split_extinf(line):
-	"""Rozdelí #EXTINF riadok na (attrs dict, display_name).
+	"""Splits an #EXTINF line into (attrs dict, display_name).
 
-	Atribúty (key="value") sa najprv vyberú regexom z celého riadku a zo
-	zvyšku sa ODSTRÁNIA; názov je potom text za prvou čiarkou (čiarky
-	vnútri hodnôt atribútov už v zvyšku nie sú, čiarky v samotnom názve
-	ostávajú). Zvláda
+	The attributes (key="value") are first taken by a regex from the whole line
+	and REMOVED from the rest; the name is then the text after the first comma
+	(commas inside attribute values are no longer in the rest, commas in the name
+	itself stay). Handles
 	`#EXTINF:-1 tvg-name="News, Sport" group-title="Kids, Family",Channel One`.
-	Vráti (None, None) ak riadok nie je #EXTINF."""
+	Returns (None, None) when the line is not #EXTINF."""
 	m = _EXTINF_HEAD_RE.match(line)
 	if not m:
 		return None, None
@@ -94,7 +94,7 @@ def split_extinf(line):
 	if ',' in stripped:
 		name = stripped.split(',', 1)[1]
 	else:
-		# bez čiarky: niektoré generátory ju vynechajú — názov = zvyšok
+		# no comma: some generators leave it out - name = the rest
 		name = stripped
 	return attrs, name.strip()
 
@@ -151,8 +151,8 @@ class M3UProvider(object):
 			for ch in p.get_channels_by_category(cat):
 				...
 
-	Pozn. (audit 1.0.0): parametre `http_auth` a `user_agent` odstránené —
-	žiadny volajúci ich nenastavoval (auth ide cez token v URL).
+	Note: the `http_auth` and `user_agent` parameters were removed - no caller
+	set them (auth goes via the token in the URL).
 	"""
 
 	def __init__(self, m3u_url, epg_url=None, timeout=30, log=None):
@@ -209,10 +209,10 @@ class M3UProvider(object):
 			self.fetch_epg()
 
 	def fetch_epg(self, epg_url=None):
-		"""Stiahne XMLTV do self._raw_epg_bytes (bez parsovania). FIX 1.0.0:
-		vyčlenené z fetch_and_parse, aby manager mohol EPG URL odvodiť AŽ
-		po parsovaní playlistu (guard looks_like_tvh_playlist). Vráti True
-		pri úspechu; chyby loguje a vracia False (rovnako ako doteraz)."""
+		"""Downloads the XMLTV into self._raw_epg_bytes (without parsing). Split out of
+		fetch_and_parse so the manager can derive the EPG URL only AFTER the playlist is
+		parsed (looks_like_tvh_playlist guard). Returns True on success; errors are
+		logged and False is returned."""
 		if epg_url:
 			self.epg_url = epg_url
 		if not self.epg_url:
@@ -222,10 +222,10 @@ class M3UProvider(object):
 			self.log('[M3U] Fetching EPG: %s' % mask_url(self.epg_url))
 			raw = self._http_get_bytes(self.epg_url)
 			self._raw_epg_bytes = raw
-			# Validation pre diagnostiku — ak je odpoveď korumpovaná,
-			# _maybe_decompress hodí exception ktorú catch-neme nižšie
-			# a zalogujeme. _raw_epg_bytes ostáva nastavený (m3u_manager
-			# si decompress robí sám pri injection).
+			# validation for diagnostics - when the response is corrupt,
+			# _maybe_decompress raises an exception that is caught below
+			# and logged. _raw_epg_bytes stays set (m3u_manager decompresses
+			# itself on injection).
 			_maybe_decompress(raw, self.epg_url)
 			self.log('[M3U] EPG fetched OK, %d bytes (%.1fs)' %
 			         (len(raw), time.time() - t1))
@@ -262,8 +262,8 @@ class M3UProvider(object):
 				if attrs is None:
 					current = None
 					continue
-				# FIX 1.0.0 (review): bez názvu za čiarkou vezmi tvg-name;
-				# ak nie je ani ten, položku preskoč (ako 0.2.1)
+				# without a name after the comma take tvg-name; when there is none
+				# either, skip the item
 				if not display_name:
 					display_name = (attrs.get('tvg-name') or '').strip()
 				if not display_name:
@@ -333,11 +333,11 @@ class M3UProvider(object):
 
 	def _auth_tvg_logos(self):
 		"""
-		Pre tvg-logo URL ktoré pochádzajú z rovnakého hosta ako M3U URL
-		(typicky TVH /imagecache/), pripoj auth token z M3U URL.
+		For tvg-logo URLs that come from the same host as the M3U URL (typically
+		TVH /imagecache/), append the auth token from the M3U URL.
 
-		TVH /imagecache/N endpoint vracia 401/403 bez auth tokenu, takže
-		bez tejto úpravy by sa picons nedali stiahnuť z TVH M3U.
+		The TVH /imagecache/N endpoint returns 401/403 without the auth token, so
+		without this the picons couldn't be downloaded from a TVH M3U.
 		"""
 		if not self.m3u_url:
 			return
@@ -352,7 +352,7 @@ class M3UProvider(object):
 					break
 
 			if not auth_token:
-				return  # M3U URL nemá token, nič nepridať
+				return  # the M3U URL has no token, nothing to add
 
 			m3u_host = (m3u_parsed.netloc or '').lower()
 			if not m3u_host:
@@ -367,10 +367,10 @@ class M3UProvider(object):
 					lp = urlparse(logo)
 				except Exception:
 					continue
-				# Len ak logo je z rovnakého hosta ako M3U
+				# only when the logo is from the same host as the M3U
 				if (lp.netloc or '').lower() != m3u_host:
 					continue
-				# Ak už má auth, nepridať znova
+				# when it already has auth, don't add it again
 				if 'auth=' in (lp.query or '') or 'ticket=' in (lp.query or ''):
 					continue
 				sep = '&' if lp.query else '?'
@@ -385,20 +385,20 @@ class M3UProvider(object):
 
 	def apply_tag_mapping(self, channel_to_tag_map):
 		"""
-		Aplikuje externý channel_id -> tag_name mapping na self._channels.
-		Použité typicky pri URL-based enrichment cez /playlist/tags/auth
-		(keď nemáme prístup k /api/* endpointom).
+		Applies an external channel_id -> tag_name mapping to self._channels.
+		Typically used with the URL based enrichment via /playlist/tags/auth
+		(when there is no access to the /api/* endpoints).
 
 		Argument:
 		    channel_to_tag_map: dict {channel_id_str: tag_name_str}
 
-		Vráti počet updatovaných kanálov.
+		Returns the number of updated channels.
 		"""
 		updated = 0
 		new_categories = []  # preserve insertion order
 		_seen = set()
 
-		# Pattern pre extrakciu channel ID z TVH stream URL
+		# pattern for extracting the channel ID from a TVH stream URL
 		ch_id_re = re.compile(
 			r'/stream/(?:channelid|channel|service)/([^/?&]+)')
 
@@ -411,7 +411,7 @@ class M3UProvider(object):
 			tag = channel_to_tag_map.get(ch_id)
 			if not tag:
 				continue
-			# Override len ak je 'Uncategorized' alebo prazdne
+			# override only when 'Uncategorized' or empty
 			current = ch.get('group') or ''
 			if current and current.lower() not in ('uncategorized', 'unknown', ''):
 				continue
@@ -427,31 +427,3 @@ class M3UProvider(object):
 		self._categories = new_categories
 
 		return updated
-
-
-# -------------------------------------------------
-# Standalone smoke test
-# -------------------------------------------------
-if __name__ == '__main__':
-	import sys
-	if len(sys.argv) < 2:
-		print('Usage: m3u_provider.py <m3u_url> [<epg_url>]')
-		sys.exit(1)
-
-	m3u = sys.argv[1]
-	epg = sys.argv[2] if len(sys.argv) > 2 else None
-
-	p = M3UProvider(m3u_url=m3u, epg_url=epg, log=print)
-	p.fetch_and_parse()
-
-	print('=' * 60)
-	print('Categories (%d):' % len(p.get_categories()))
-	for cat in p.get_categories():
-		chs = p.get_channels_by_category(cat)
-		print('  %-30s %d channels' % (cat, len(chs)))
-
-	print('=' * 60)
-	print('First 5 channels:')
-	for ch in p.get_all_channels()[:5]:
-		print('  %s [tvg-id=%s] -> %s' %
-		      (ch['name'], ch['tvg_id'], ch['url'][:60]))

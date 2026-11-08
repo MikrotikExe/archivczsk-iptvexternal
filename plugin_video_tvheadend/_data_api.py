@@ -3,16 +3,15 @@ from __future__ import absolute_import, unicode_literals
 
 
 class TvhDataApiMixin(object):
-	"""Datove accessory pre triedu Tvheadend: kanaly/tagy/EPG-now/DVR.
-	Vynate z tvheadend.py v 0.90.0 (refaktor, bez zmeny spravania).
-	Deleguje na api_get/api_get_all (core) a HTSP-mixin metody cez MRO;
-	pouziva zdielany class-level cache self._channels_cache (def. v core)."""
+	"""Data accessors for the Tvheadend class: channels/tags/EPG-now/DVR.
+	Delegates to api_get/api_get_all (core) and the HTSP mixin methods via MRO;
+	uses the shared class-level cache self._channels_cache (defined in core)."""
 
 	def get_tags(self):
 		if self.is_htsp_mode():
-			# HTSP: tagy z metadát (tagAdd). uuid = str(tagId), aby
-			# get_channels_by_tag vedel filtrovať podľa channel.tags.
-			# tagIndex = poradie na serveri (pre rovnaké zoradenie ako HTTP API).
+			# HTSP: tags from the metadata (tagAdd). uuid = str(tagId), so that
+			# get_channels_by_tag can filter by channel.tags.
+			# tagIndex = order on the server (same sorting as the HTTP API).
 			data = self._htsp_meta_best()
 			out = []
 			for t in data.get('tags', []):
@@ -28,7 +27,7 @@ class TvhDataApiMixin(object):
 		return self.api_get_all('api/channeltag/grid', {'start': 0}, page_limit=200)
 
 	def get_channels(self, force=False):
-		"""Vráti zoznam kanálov. Výsledok sa cachuje na 60 sekúnd."""
+		"""Returns the channel list. The result is cached for 60 seconds."""
 		if not force and self._channels_cache is not None:
 			cached = self._channels_cache.get('channels')
 			if cached is not None:
@@ -42,14 +41,14 @@ class TvhDataApiMixin(object):
 		return result
 
 	def invalidate_channels_cache(self):
-		"""Zmaže cache kanálov.
+		"""Clears the channel cache.
 
-		FIX 1.0.2: v HTSP režime kanály pochádzajú z HTSP metadát, ktoré majú
-		vlastnú cache (10 min). Predtým sa invalidovala len 60 s HTTP cache,
-		takže "Invalidate TVH channel cache" / plný refresh v HTSP režime
-		dostal znova starý zoznam bez práve pridaného kanála. Teraz sa
-		zneplatnia aj HTSP cache (dáta ostávajú ako záloha pre prípad
-		odmietnutého spojenia — pozri htsp_fetch_metadata)."""
+		In HTSP mode the channels come from the HTSP metadata, which has its own
+		cache (10 min). Previously only the 60 s HTTP cache was invalidated, so
+		"Invalidate TVH channel cache" / a full refresh in HTSP mode got the old
+		list again without the channel just added. Now the HTSP caches are
+		invalidated too (the data stays as a fallback in case the connection is
+		refused - see htsp_fetch_metadata)."""
 		if self._channels_cache is not None:
 			self._channels_cache.invalidate('channels')
 		for attr in ('_htsp_meta_ts', '_htsp_meta_epg_ts'):
@@ -71,9 +70,9 @@ class TvhDataApiMixin(object):
 		return self.api_get_all('api/dvr/entry/grid_finished', {'start': 0}, page_limit=500)
 
 	def get_epg_now(self, limit=5000):
-		"""Vráti dict {channelUuid: event} pre práve bežiace programy."""
+		"""Returns a dict {channelUuid: event} of the currently running programmes."""
 		if self.is_htsp_mode():
-			# HTSP: nájdi pre každý kanál práve bežiaci event (start<=now<stop)
+			# HTSP: find the currently running event for every channel (start<=now<stop)
 			import time as _t
 			now = int(_t.time())
 			try:

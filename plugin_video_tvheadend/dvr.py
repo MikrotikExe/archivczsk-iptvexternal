@@ -1,19 +1,16 @@
 # -*- coding: utf-8 -*-
 """
-DvrMixin — DVR archiv: prehliadanie nahravok, kategorizacia, vyhladavanie,
-posledne sledovane a prehravanie nahravok (play_dvr).
+DvrMixin - DVR archive: browsing recordings, categorisation, search,
+recently watched and playback of recordings (play_dvr).
 
-Vyclenene z provider.py (refaktor 0.80.0, krok 6). Najvacsi blok pluginu.
-Mix sa pripaja do TvheadendContentProvider cez dedicnost; self.* sa riesi
-za behu, vzajomne volania metod (_add_dvr_entry_item, _dvr_info_labels)
-ostavaju v ramci tohto mixu.
+The biggest block of the plugin. The mixin is attached to TvheadendContentProvider
+via inheritance; self.* is resolved at runtime, mutual method calls
+(_add_dvr_entry_item, _dvr_info_labels) stay within this mixin.
 
-Zavislosti: _common (datumy/cache/normalizacia), _watched_history (pozicie
-sledovania), classifier (klasifikacia nahravok do kategorii/podzanrov).
+Dependencies: _common (dates/cache/normalisation), _watched_history (watch
+positions), classifier (classification of recordings into categories/subgenres).
 
-Bez zmeny spravania — iba presun metod.
-
-Kompatibilita: Python 2.7 + Python 3.x
+Compatibility: Python 2.7 + Python 3.x
 """
 
 from __future__ import absolute_import, unicode_literals, print_function
@@ -34,14 +31,13 @@ from .classifier import (
 
 class DvrMixin(object):
 	def _dvr_entries(self):
-		"""Vráti DVR nahrávky s aplikovanými limitmi z nastavení
+		"""Returns the DVR recordings with the limits from the settings applied
 		(archive_days_limit, dvr_limit).
 
-		FIX 1.0.0 (audit): limity sa predtým aplikovali IBA v
-		archive_channels(). Zoznam kanálov teda ukazoval napr. "ČT1 - 8 dní",
-		ale po otvorení kanála sa vypísali všetky dni z archívu, lebo
-		archive_dates()/archive_day()/kategórie brali nefiltrované entries.
-		Rovnaké entries teraz dostávajú všetky pohľady archívu.
+		The limits used to be applied ONLY in archive_channels(). The channel list
+		showed e.g. "8 days", but after opening the channel all days of the archive
+		were listed, because archive_dates()/archive_day()/categories took unfiltered
+		entries. All archive views now get the same entries.
 		"""
 		entries = _get_dvr_finished_cached(self.tvh) or []
 		try:
@@ -54,8 +50,8 @@ class DvrMixin(object):
 		try:
 			dvr_limit = int(self.get_setting('dvr_limit') or 0)
 			if dvr_limit > 0:
-				# Orež až po zoradení od najnovších, inak "max položiek"
-				# záviselo od poradia v akom ich vrátil server.
+				# trim only after sorting from the newest, otherwise "max items"
+				# depended on the order in which the server returned them.
 				entries = sorted(entries, key=_ts, reverse=True)[:dvr_limit]
 		except Exception:
 			pass
@@ -104,14 +100,14 @@ class DvrMixin(object):
 
 	def archive_channels(self):
 		if not self._check_tvh_silent():
-			# FIX 0.48h: rozlíšenie stavov + retry pri transient
+			# distinguish the states + retry on a transient failure
 			_, reason, err = self.get_tvh_state()
 			if reason == 'unreachable':
 				self.add_dir(
 					self._("⟳ TVH unreachable — tap to retry"),
 					cmd=self.action_retry_tvh_root,
 					info_labels={'title': self._("Retry TVH")})
-				# FIX 0.48i: zobraz aj underlying error
+				# show the underlying error too
 				self._render_tvh_error_lines(err)
 			else:
 				self.add_dir(
@@ -124,7 +120,7 @@ class DvrMixin(object):
 			entries  = self._dvr_entries()
 			channels = self.tvh.get_channels()
 		except Exception:
-			# FIX 0.48h: namiesto tichého empty → retry
+			# retry instead of a silent empty list
 			if self._add_connlimit_notice():
 				return
 			try:
@@ -170,9 +166,9 @@ class DvrMixin(object):
 		items.sort(key=lambda x: (x[0] if x[0] > 0 else 999999, x[1]))
 
 		for num, _, cid, name, icon, cnt, day_cnt in items:
-			# FIX 0.48h: zobrazuj len názov kanála bez čísla v zátvorke.
-			# Poradie zoznamu sa naďalej riadi `num` (sort key vyššie),
-			# len label sa neformátuje s "(num)". Day count ('- 8 dní') ostáva.
+			# show only the channel name without the number in brackets.
+			# The list order still follows `num` (sort key above), only the label
+			# isn't formatted with "(num)". The day count stays.
 			label = name
 			if day_cnt > 0:
 				label = '%s - %d %s' % (label, day_cnt, self._('days'))
@@ -183,17 +179,12 @@ class DvrMixin(object):
 
 
 	def recently_watched(self):
-		"""FIX 0.52beta: Render zoznamu posledne sledovaných DVR nahrávok.
+		"""Renders the list of recently watched DVR recordings.
 
-		Načíta `_load_watched_history()` (JSON v data dir-u, persistent
-		cez reboot E2), pre každý UUID hľadá aktuálnu DVR entry v cache.
-		Ak entry už neexistuje (user ju vymazal v TVH), preskočí ju.
-		Zoradenie podľa naposledy otvoreného (ts desc).
-
-		Plus pridáva kontextové menu "Vymazať históriu" na vyčistenie
-		zoznamu (cez ArchivCZSK menu/INFO tlačidlo... ale to je nice-to-have,
-		pre teraz necháme bez clear akcie — user môže zmazať data dir
-		manuálne ak chce reset).
+		Loads `_load_watched_history()` (JSON in the data dir, persistent across an
+		E2 reboot) and looks up the current DVR entry in the cache for every UUID.
+		When the entry no longer exists (the user deleted it in TVH), it is skipped.
+		Sorted by the last opening (ts desc).
 		"""
 		if not self._check_tvh_silent():
 			_, reason, err = self.get_tvh_state()
@@ -225,14 +216,14 @@ class DvrMixin(object):
 				info_labels={'title': self._("Retry")})
 			return
 
-		# Index aktuálnych entries cez UUID pre rýchly lookup
+		# index of the current entries by UUID for a fast lookup
 		by_uuid = {}
 		for e in entries:
 			uuid = e.get('uuid')
 			if uuid:
 				by_uuid[uuid] = e
 
-		# Sortuj history podľa naposledy otvoreného (ts desc)
+		# sort the history by the last opening (ts desc)
 		sorted_history = sorted(history.items(),
 		                        key=lambda kv: kv[1].get('ts', 0),
 		                        reverse=True)
@@ -241,45 +232,45 @@ class DvrMixin(object):
 		for _uuid, _hist_entry in sorted_history:
 			fresh_entry = by_uuid.get(_uuid)
 			if fresh_entry is None:
-				# Entry bola vymazaná z TVH archívu — preskoč.
-				# Mohli by sme ju aj odstrániť z history JSON, ale
-				# uložené dáta sú malé a možno sa entry obnoví neskôr.
+				# the entry was deleted from the TVH archive - skip it.
+				# It could also be removed from the history JSON, but the stored
+				# data is small and the entry may come back later.
 				continue
-			# Render rovnaký formát ako iné DVR menu (0.55beta:
-			# show_resume=True pridá " (▶ MM:SS)" sufix ak entry má
-			# zaznamenanú resume pozíciu).
+			# render in the same format as the other DVR menus (show_resume=True
+			# adds the " (> MM:SS)" suffix when the entry has a recorded resume
+			# position).
 			self._add_dvr_entry_item(fresh_entry, episode_format=False,
 			                          show_resume=True)
 			shown += 1
 
 		if shown == 0:
-			# Všetky entries v history boli medzitým zmazané z TVH
+			# all entries of the history were deleted from TVH meanwhile
 			self.add_dir(
 				self._("Watched entries no longer exist in DVR archive."),
 				info_labels={'title': self._("Recently watched")})
 
 
 	def search(self, keyword=None, search_id=''):
-		"""FIX 0.52beta: Vyhľadávanie v DVR archíve podľa názvu (bez diakritiky).
+		"""Search in the DVR archive by title (diacritics-insensitive).
 
-		ArchivCZSK framework volá túto metódu po tom, čo používateľ klikol
-		na položku pridanú cez `add_search_dir()` a zadal text v keyboard
-		popup-e. Signature `(keyword, search_id)` musí presne sedieť — inak
-		framework hodí TypeError.
+		The ArchivCZSK framework calls this method after the user clicked the item
+		added via `add_search_dir()` and entered text in the keyboard popup. The
+		signature `(keyword, search_id)` must match exactly - otherwise the framework
+		raises TypeError.
 
-		Match je case-insensitive a diacritic-insensitive — typing 'Na noze'
-		nájde 'Na nože', 'Markiza' nájde 'Markíza', atď. Pomocná funkcia
-		_strip_accents_lower (modul-level) normalizuje text cez NFD + Mn
-		filter, rovnaký mechanizmus ako pri klasifikácii DVR entries.
+		The match is case-insensitive and diacritics-insensitive - text typed without
+		accents finds titles with them. The helper _strip_accents_lower (module level)
+		normalises the text via NFD + Mn filter, the same mechanism as in the
+		classification of DVR entries.
 
-		Match scope: 'disp_title' + 'disp_subtitle'. Description sa
-		nematchuje aby sa user nedostal k záplave false-positive výsledkov.
+		Match scope: 'disp_title' + 'disp_subtitle'. The description isn't matched,
+		so the user doesn't get a flood of false-positive results.
 
-		Deduplikácia kľúčom (title, subtitle[:80]) — 7×24 autorec
-		duplikáty sa zoskupia do jedného výsledku.
+		Deduplication by the key (title, subtitle[:80]) - 7x24 autorec duplicates are
+		grouped into one result.
 
-		Limit: 200 výsledkov (UI by sa pri tisíckach položiek stalo
-		nepoužiteľným). Pri overflow sa zobrazí info že je limit.
+		Limit: 200 results (the UI would become unusable with thousands of items).
+		On overflow an info about the limit is shown.
 		"""
 		if not self._check_tvh_silent():
 			_, reason, err = self.get_tvh_state()
@@ -321,7 +312,7 @@ class DvrMixin(object):
 				info_labels={'title': self._("Retry")})
 			return
 
-		# Match + dedup + collect timestamps pre triedenie podľa recency
+		# match + dedup + collect timestamps for sorting by recency
 		seen = set()
 		matches = []
 		for e in entries:
@@ -333,7 +324,7 @@ class DvrMixin(object):
 			norm_s = _strip_accents_lower(subtitle)
 			if query not in norm_t and query not in norm_s:
 				continue
-			# Dedup kľúč (rovnaký ako _get_classified_dvr 7x24 dedup)
+			# dedup key (the same as the _get_classified_dvr 7x24 dedup)
 			key = (norm_t, norm_s[:80])
 			if key in seen:
 				continue
@@ -350,14 +341,14 @@ class DvrMixin(object):
 				})
 			return
 
-		# Sortuj podľa najnovších záznamov.
-		# FIX 1.0.0 (audit): kľúč bol `e.get('start_real')`, ktorý existuje
-		# len v HTTP API entries. V HTSP móde majú entries iba 'start', takže
-		# kľúč bol pre všetky 0 a výsledky vyhľadávania neboli zoradené vôbec.
-		# _ts() zvládne oba tvary.
+		# sort by the newest records.
+		# The key used to be `e.get('start_real')`, which exists only in HTTP API
+		# entries. In HTSP mode the entries have only 'start', so the key was 0 for
+		# all and the search results weren't sorted at all. _ts() handles both
+		# forms.
 		matches.sort(key=_ts, reverse=True)
 
-		# Limit + info ak je overflow
+		# limit + info on overflow
 		LIMIT = 200
 		total = len(matches)
 		if total > LIMIT:
@@ -371,16 +362,16 @@ class DvrMixin(object):
 				self._("Found %d result(s) for: %s") % (total, keyword),
 				info_labels={'title': self._("Search")})
 
-		# Render results — rovnaký formát ako iné DVR menu (date · sub · channel)
+		# render the results - the same format as the other DVR menus (date · sub · channel)
 		for e in matches:
 			self._add_dvr_entry_item(e, episode_format=False)
 
 
 	def archive_dates(self, channel_id, channel_name=None):
-		# FIX 0.50beta: namiesto tichého empty zoznamu pri TVH transient
-		# failure ukáž retry položku (paralela s archive_channels).
-		# Predtým: user klikne na kanál v Archíve, TVH momentálne nedostupný,
-		# zobrazí sa len ".." (parent) — vyzeralo to ako prázdny archív.
+		# instead of a silent empty list on a TVH transient failure show a retry
+		# item (parallel to archive_channels). Otherwise the user clicks a channel
+		# in the archive while TVH is unavailable and only ".." (parent) is shown -
+		# it looked like an empty archive.
 		if not self._check_tvh_silent():
 			_, reason, err = self.get_tvh_state()
 			if reason == 'unreachable':
@@ -393,7 +384,7 @@ class DvrMixin(object):
 		try:
 			entries = self._dvr_entries()
 		except Exception:
-			# FIX 0.50beta: tiež retry namiesto tichého empty
+			# retry instead of a silent empty list here too
 			if self._add_connlimit_notice():
 				return
 			try:
@@ -447,19 +438,18 @@ class DvrMixin(object):
 			)
 
 	# ------------------------------------------------------------------
-	# FIX 0.49 (+0.49b): Top-level kategorizácia DVR
+	# Top-level DVR categorisation
 	# ------------------------------------------------------------------
 
 	def archive_by_category(self, cat_id):
-		"""Top-level otvorenie kategórie.
+		"""Top-level opening of a category.
 
-		FIX 0.49b:
-		- Pre Filmy a Seriály ukáže najprv podžánre (Drama/Sci-fi/Komédia/...)
-		- Pre ostatné kategórie priamo plochý zoznam záznamov
-		- Pre Seriály v "Iné" zachová pôvodné správanie (zoznam sérií)
+		- for Movies and Series it shows the subgenres first (Drama/Sci-fi/Comedy/...)
+		- for the other categories directly a flat list of recordings
+		- for Series in "Other" the original behaviour (list of series) is kept
 		"""
 		if not self._check_tvh_silent():
-			# FIX 0.48h: rozlíšenie stavov + retry pri transient
+			# distinguish the states + retry on a transient failure
 			_, reason, err = self.get_tvh_state()
 			if reason == 'unreachable':
 				self.add_dir(
@@ -489,7 +479,7 @@ class DvrMixin(object):
 			             info_labels={'title': self._("Retry")})
 			return
 
-		# Filmy → ukáž podžánre
+		# Movies -> show the subgenres
 		if cat_id == _CAT_FILM:
 			for sub_id, sub_label in _MOVIE_SUBCAT_LABELS:
 				entries = by_subcat.get((_CAT_FILM, sub_id), [])
@@ -501,7 +491,7 @@ class DvrMixin(object):
 				             sub_id=sub_id)
 			return
 
-		# Seriály → ukáž podžánre seriálov
+		# Series -> show the series subgenres
 		if cat_id == _CAT_SERIAL:
 			for sub_id, sub_label in _MOVIE_SUBCAT_LABELS:
 				titles = series_subcat_titles.get((_CAT_SERIAL, sub_id))
@@ -513,8 +503,8 @@ class DvrMixin(object):
 				             sub_id=sub_id)
 			return
 
-		# FIX 0.49c/d: Ostatné kategórie s podžánrami cez registry
-		# (Šport, Spravodajstvo, Šou, Detské, Hudba, Umenie, Dokumenty, Hobby)
+		# other categories with subgenres via the registry
+		# (Sport, News, Shows, Kids, Music, Arts, Documentaries, Hobby)
 		cfg = _SUBCAT_REGISTRY.get(cat_id)
 		if cfg and cfg[1] is not None:
 			labels = cfg[0]
@@ -528,14 +518,14 @@ class DvrMixin(object):
 				             top_cat=cat_id, sub_id=sub_id)
 			return
 
-		# Kategórie bez podžánrov (napr. Nezaradené) — plochý zoznam
+		# categories without subgenres (e.g. Uncategorised) - flat list
 		entries = by_top.get(cat_id) or []
 		for e in entries:
 			self._add_dvr_entry_item(e)
 
 
 	def archive_movie_subgenre(self, sub_id):
-		"""FIX 0.49b: Plochý zoznam filmov v sub-žánre (napr. Filmy → Akčné)."""
+		"""Flat list of movies in a subgenre (e.g. Movies -> Action)."""
 		if not self._check_tvh_silent():
 			return
 
@@ -553,13 +543,12 @@ class DvrMixin(object):
 
 
 	def archive_generic_subgenre(self, top_cat, sub_id):
-		"""FIX 0.49d: Generická metóda na zobrazenie záznamov v podžánre
-		ktoréhokoľvek top kategórie (Spravodajstvo, Šou, Detské, Hudba,
-		Umenie, Dokumenty, Hobby, aj Šport).
+		"""Generic method showing the recordings in a subgenre of any top category
+		(News, Shows, Kids, Music, Arts, Documentaries, Hobby, and Sport).
 
-		Pre Filmy a Seriály ostávajú samostatné metódy (archive_movie_subgenre,
-		archive_series_subgenre) lebo Seriály ukazujú zoznam titulov nie
-		zoznam epizód.
+		Movies and Series keep separate methods (archive_movie_subgenre,
+		archive_series_subgenre), because Series show a list of titles, not a list
+		of episodes.
 		"""
 		if not self._check_tvh_silent():
 			return
@@ -578,9 +567,9 @@ class DvrMixin(object):
 
 
 	def archive_series_subgenre(self, sub_id):
-		"""FIX 0.49b: Zoznam sérií v rámci sub-žánru (napr. Seriály → Krimi).
+		"""List of series within a subgenre (e.g. Series -> Crime).
 
-		Po kliku na sériu sa otvorí zoznam jej epizód.
+		A click on a series opens the list of its episodes.
 		"""
 		if not self._check_tvh_silent():
 			return
@@ -595,7 +584,7 @@ class DvrMixin(object):
 			return
 
 		titles = series_subcat_titles.get((_CAT_SERIAL, sub_id)) or set()
-		# Sort: najnovšia epizoda desc
+		# sort: newest episode desc
 		sorted_titles = sorted(
 			titles,
 			key=lambda t: _ts(series_by_canonical[t][0])
@@ -604,7 +593,7 @@ class DvrMixin(object):
 		)
 		for title in sorted_titles:
 			eps = series_by_canonical.get(title) or []
-			# Ikona z najnovšej epizódy
+			# icon from the newest episode
 			icon = None
 			if eps:
 				try:
@@ -612,7 +601,7 @@ class DvrMixin(object):
 						eps[0].get('channel_icon') or None)
 				except Exception:
 					pass
-			# FIX 0.49b: bez počtu epizód v zátvorke
+			# without the episode count in brackets
 			self.add_dir(title, img=icon,
 			             info_labels={'title': title},
 			             cmd=self.archive_series,
@@ -620,9 +609,9 @@ class DvrMixin(object):
 
 
 	def archive_series(self, series_title):
-		"""Zobrazí epizódy konkrétneho seriálu, najnovšie prvé.
+		"""Shows the episodes of a specific series, newest first.
 
-		FIX 0.49b: series_title je teraz canonical title (bez "(N)" sufixu).
+		series_title is the canonical title (without the "(N)" suffix).
 		"""
 		if not self._check_tvh_silent():
 			return
@@ -647,9 +636,9 @@ class DvrMixin(object):
 
 
 	def _append_watch_markers(self, label, uuid, show_resume=True):
-		"""Pripojí markery na koniec labelu: ' *' ak je záznam pozretý (≥80 %)
-		a/alebo ' (▶ M:SS)' resume pozíciu (ak je ≥30 s). Používané všetkými
-		DVR listingmi. Diakritika-safe ASCII, bez Unicode glyph závislostí.
+		"""Appends markers to the end of the label: ' *' when the recording was watched
+		(>=80 %) and/or ' (> M:SS)' resume position (when >=30 s). Used by all DVR
+		listings. Diacritics-safe ASCII, without Unicode glyph dependencies.
 		"""
 		try:
 			if _is_fully_watched(uuid):
@@ -659,7 +648,7 @@ class DvrMixin(object):
 		if show_resume:
 			try:
 				pos, _dur = _get_watched_position(uuid)
-				if pos and pos >= 30:  # pod 30 s nemá zmysel zobrazovať
+				if pos and pos >= 30:  # below 30 s there is no point showing it
 					mins = int(pos) // 60
 					secs = int(pos) % 60
 					if mins >= 60:
@@ -673,15 +662,15 @@ class DvrMixin(object):
 		return label
 
 	def _add_dvr_entry_item(self, e, episode_format=False, show_resume=True):
-		"""Pomocný helper — pridá jednu položku DVR záznamu do menu.
+		"""Helper - adds one DVR recording item to the menu.
 
-		Spoločný kód pre archive_by_category, archive_movie_subgenre,
-		archive_series. episode_format=True dáva inu form-u labelu
+		Common code for archive_by_category, archive_movie_subgenre,
+		archive_series. episode_format=True gives another label form
 		(prefer X/Y vs full title).
 
-		FIX 0.55beta: show_resume=True pridá "▶ MM:SS" sufix za labelom
-		ak entry má zaznamenanú resume pozíciu. Default False — používa
-		sa len v recently_watched() aby user vedel kde môže pokračovať.
+		show_resume=True adds the "> MM:SS" suffix after the label when the entry
+		has a recorded resume position. Default False - used only in
+		recently_watched() so the user knows where to continue.
 		"""
 		title = e.get('disp_title') or e.get('title') or self._("Recording")
 		sub = (e.get('disp_subtitle') or '').strip()
@@ -690,10 +679,10 @@ class DvrMixin(object):
 		ch = e.get('channelname') or ''
 
 		if episode_format:
-			# Vnútri konkrétneho seriálu: názov seriálu je v hlavičke a popis
-			# epizódy v info paneli vpravo, takže v riadku stačí identifikátor
-			# epizódy (séria/časť) + dátum + kanál (nech je vidno odkiaľ je).
-			# (FIX 0.80.0 — bez dlhého názvu epizódy, ktorý sa aj tak odrezával.)
+			# inside a specific series: the series name is in the header and the
+			# episode description in the info panel on the right, so the row only needs
+			# the episode identifier (season/part) + date + channel (to show where it
+			# comes from) - without the long episode name, which got cut off anyway.
 			m = _SUBTITLE_SERIES_PATTERN.match(sub)
 			if m:
 				ep_id = sub[:m.end()].strip()
@@ -704,18 +693,18 @@ class DvrMixin(object):
 				if m2:
 					cand = m2.group(1)
 					try:
-						if not (1900 <= int(cand) <= 2099):  # nie je rok
+						if not (1900 <= int(cand) <= 2099):  # not a year
 							ep_id = '(%s)' % cand
 					except ValueError:
 						ep_id = '(%s)' % cand
 			parts = [p for p in (ep_id, dstr, ch) if p]
 			label = ' · '.join(parts) if parts else title
 		else:
-			# Vonku (Filmy, Dokumenty, atď.) — "datum · title · channel"
+			# outside (Movies, Documentaries, etc.) - "date · title · channel"
 			parts = [p for p in (dstr, title, ch) if p]
 			label = ' · '.join(parts)
 
-		# Markery (hviezdička pozreté + resume pozícia) na koniec labelu.
+		# markers (watched star + resume position) at the end of the label.
 		label = self._append_watch_markers(label, e.get('uuid'), show_resume=show_resume)
 		icon = self.tvh.make_icon_url(e.get('channel_icon') or None)
 		self.add_video(
@@ -729,7 +718,7 @@ class DvrMixin(object):
 		if not self._check_tvh_silent():
 			return
 
-		# FIX 0.52beta: track open into watched history (root menu shortcut)
+		# track the opening in the watched history (root menu shortcut)
 		try:
 			_track_watched(entry)
 		except Exception:
@@ -738,24 +727,18 @@ class DvrMixin(object):
 		url   = self.tvh.make_dvr_url(entry.get('url') or '')
 		title = entry.get('disp_title') or entry.get('channelname') or self._("DVR")
 
-		# FIX 0.55beta: resume playback od poslednej pozície (sosáč-style).
-		# Ak má entry zaznamenanú position z predošlého stop event-u a
-		# user má toggle 'save_last_play_pos' zapnutý (default ON), pošli
-		# resume_time_sec do framework streamer-a — ArchivCZSK ho prevezme
-		# z settings a streamer začne od tej sekundy.
+		# resume playback from the last position. When the entry has a recorded
+		# position from a previous stop event and the user has the
+		# 'save_last_play_pos' toggle enabled (default ON), resume_time_sec is
+		# sent to the framework streamer - ArchivCZSK takes it from the settings
+		# and the streamer starts from that second.
 		#
-		# Nepokračuj ak position == 0 (entry už dokončená / auto-cleared
-		# nad 95 %) alebo ak position je menšia ako 30s (príliš začiatok,
-		# nemá zmysel resume-ovať pár sekúnd).
+		# Don't resume when position == 0 (entry finished / auto-cleared above
+		# 95 %) or when the position is below 30s (too close to the start, no
+		# point resuming a few seconds).
 		settings = self._player_settings() or {}
-		# 0.72.0: ak je in-app prehrávač = DVB (inapp_player=1), prehraj aj DVR
-		# nahrávku cez native DVB (typ 1) → DVB titulky aj v archíve. Nahrávky
-		# z TVH sú MPEG-TS s DVB sub streammi, takže typ 1 ich vie vykresliť.
-		try:
-			if str(self.get_setting('inapp_player')).strip() == '1':
-				settings['forced_player'] = 1   # int! (viz play_live)
-		except Exception:
-			pass
+		# recordings always use the framework player ("Use player") - the native DVB
+		# player can't seek in an HTTP file
 		try:
 			save_resume = self.get_setting('save_last_play_pos')
 			save_resume = bool(save_resume) if isinstance(save_resume, bool) \
@@ -771,11 +754,11 @@ class DvrMixin(object):
 			except Exception:
 				pass
 
-		# 0.55beta: send data_item=entry so stats() callback (volaný
-		# frameworkom pri end/next playback eventu) môže correlate
-		# position s konkrétnou DVR entry.
-		# HTSP aj HTTP mód: DVR ide priamo cez TVH HTTP (dvrfile/<idStr>),
-		# je to hotový súbor → download=True (rovnaké správanie).
+		# send data_item=entry so that the stats() callback (called by the
+		# framework on the end/next playback event) can correlate the position
+		# with the specific DVR entry.
+		# HTSP and HTTP mode: the DVR goes directly via TVH HTTP (dvrfile/<idStr>),
+		# it is a finished file -> download=True (the same behaviour).
 		self.add_play(
 			title, url,
 			info_labels={'title': title},

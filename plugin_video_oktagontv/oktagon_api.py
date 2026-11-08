@@ -1,14 +1,14 @@
 # -*- coding: utf-8 -*-
 #
-# Katalógové API OKTAGON.tv (api.oktagonmma.com) - overené z HAR.
-# Je verejné (bez prihlásenia). Vracia položky typu:
-#   STREAM = živý prenos / event, VIDEO = záznam/VOD, BUNDLE / PASS = balíčky/predplatné.
-# Každá položka nesie videoSourceType="TIVIO" a videoSource=<Tivio video id>, ktoré sa
-# potom prehráva cez Tivio getSourceUrl (viď oktagontv.py).
+# OKTAGON.tv catalogue API (api.oktagonmma.com) - verified from HAR.
+# It is public (no login). Returns items of type:
+#   STREAM = live broadcast / event, VIDEO = recording/VOD, BUNDLE / PASS = packages/subscriptions.
+# Every item carries videoSourceType="TIVIO" and videoSource=<Tivio video id>, which is
+# then played via Tivio getSourceUrl (see oktagontv.py).
 #
-# Z tohto API sa používa len endpoint /banners (živé prenosy, záznamy, balíčky). Navigácia
-# Turnaje / Zápasy / Pořady a zoznam zápasov v evente idú priamo cez Tivio (Firestore a
-# cloud funkcie) - viď oktagontv.py.
+# Only the /banners endpoint of this API is used (live broadcasts, recordings, packages). The
+# Tournaments / Fights / Shows navigation and the list of fights in an event go directly through
+# Tivio (Firestore and cloud functions) - see oktagontv.py.
 
 LANGS = ['sk', 'cs', 'en']
 
@@ -35,7 +35,7 @@ class OktagonApi(object):
 			for l in LANGS:
 				if item.get(l):
 					return item[l]
-			# fallback - prvá dostupná hodnota
+			# fallback - the first available value
 			for v in item.values():
 				if v:
 					return v
@@ -45,7 +45,7 @@ class OktagonApi(object):
 	# ##################################################################################################################
 
 	def _img(self, item):
-		# preferuj detail/thumbnail/banner obrázok; url je dict podľa jazyka
+		# prefer the detail/thumbnail/banner image; url is a dict by language
 		for key in ('detailImage', 'image', 'thumbnailImage', 'mobileImage'):
 			node = item.get(key)
 			if node and isinstance(node.get('url'), dict):
@@ -73,7 +73,7 @@ class OktagonApi(object):
 	# ##################################################################################################################
 
 	def get_banners(self, types=None, promoted=None, lang='sk'):
-		# types: zoznam z ['STREAM','VIDEO','BUNDLE','PASS']; promoted: True/False/None
+		# types: list from ['STREAM','VIDEO','BUNDLE','PASS']; promoted: True/False/None
 		params = []
 		for i, t in enumerate(types or []):
 			params.append(('types[%d]' % i, t))

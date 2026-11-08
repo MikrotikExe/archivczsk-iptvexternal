@@ -4,8 +4,8 @@ from tools_archivczsk.http_handler.hls import HlsHTTPRequestHandler
 from tools_archivczsk.http_handler.dash import DashHTTPRequestHandler
 
 # #################################################################################################
-# HTTP handler pre PlayLive - HLS pre upútavky, DASH pre platené prenosy.
-# Licenčné požiadavky idú cez proxy api.playlive.net (vyžadujú privacy mode).
+# HTTP handler for PlayLive - HLS for trailers, DASH for paid broadcasts.
+# License requests go through the api.playlive.net proxy (requires privacy mode).
 # #################################################################################################
 
 
@@ -20,32 +20,29 @@ class PlayLiveHTTPRequestHandler(HlsHTTPRequestHandler, DashHTTPRequestHandler):
 	# #################################################################################################
 
 	def get_drm_license(self, drm_info, lic_request):
-		"""Override pre PlayLive licenčný proxy - pridáva _sessid do URL a správne hlavičky."""
-		session = self.cp.get_requests_session()
-
+		"""Override for the PlayLive license proxy - adds _sessid to the URL and the right headers."""
 		license_url = drm_info.get('license_url', '')
 
-		# PlayLive license proxy vyžaduje sessid v URL
+		# the PlayLive license proxy requires the sessid in the URL
 		sessid = drm_info.get('sessid', '')
 		if sessid and '_sessid=' not in license_url:
 			license_url = license_url + ('&' if '?' in license_url else '?') + '_sessid=' + sessid
 
 		headers = dict(drm_info.get('headers', {}))
-		# licenčný proxy vyžaduje tieto hlavičky
+		# the license proxy requires these headers
 		headers.setdefault('Content-Type', 'application/octet-stream')
 		headers.setdefault('Origin', 'https://playlive.net')
 		headers.setdefault('Referer', 'https://playlive.net/')
 
 		content = None
 		try:
-			response = session.post(license_url, data=lic_request, headers=headers, timeout=20)
+			response = self.req_session.post(license_url, data=lic_request, headers=headers, timeout=20)
 			if response.status_code == 200:
 				content = response.content
 			else:
-				# zámerne bez URL - obsahuje _sessid a logy sa posielajú pri hlásení chýb
+				# deliberately without the URL - it contains _sessid and logs are sent with bug reports
 				self.cp.log_error("Failed to get license from PlayLive: HTTP %d" % response.status_code)
 		except Exception as e:
 			self.cp.log_error("Failed to get license from PlayLive: %s" % type(e).__name__)
 
-		session.close()
 		return content

@@ -27,8 +27,8 @@ framework:
 - Picon download via the Tvheadend `imagecache` endpoint
 - Auto-generated Enigma2 userbouquet for TV + Radio
 - Direct EPG injection into the Enigma2 `eEPGCache` (no epgimport plugin required)
-- Native DVB player option (OE≥2.5) for userbouquet zapping and in-app playback
-  (live + DVR) — plays via the receiver's hardware demux for native DVB
+- Native DVB player option (OE≥2.5) for userbouquet zapping and live playback in the addon
+  — plays via the receiver's hardware demux for native DVB
   subtitles/teletext; requires the Tvheadend server to allow plain/basic auth
   (Authentication type = "Both plain and digest")
 - Localised in 🇸🇰 Slovak, 🇨🇿 Czech and 🇬🇧 English

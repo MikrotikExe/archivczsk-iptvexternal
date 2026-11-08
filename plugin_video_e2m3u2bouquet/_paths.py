@@ -1,13 +1,12 @@
 # -*- coding: utf-8 -*-
 """
-FIX 0.48j: persistent data directory pre stamp súbory.
+Persistent data directory for the stamp files.
 
-Predtým: všetky .stamp súbory ležali v /tmp (tmpfs), ktorý sa pri reboot-e
-typicky maže. Teraz: stamp súbory sa ukladajú do ArchivCZSK plugin data
-adresára, ktorý prežíva reboot. Cache obrázkov (picons) ostáva v /tmp lebo
-je regenerovateľná a tmpfs je rýchle pre časté GUI access.
-
-Vyhľadávanie data_dir: skúšame zhora dole, prvý ktorý je writable vyhráva.
+The .stamp files used to live in /tmp (tmpfs), which is typically wiped on reboot.
+Now they are stored in the ArchivCZSK plugin data directory, which survives a
+reboot. The image cache (picons) stays in /tmp because it can be regenerated and
+tmpfs is fast for frequent GUI access.
+data_dir lookup: tried top to bottom, the first writable one wins.
 """
 
 from __future__ import absolute_import, unicode_literals, print_function
@@ -18,20 +17,20 @@ import os
 _ADDON_ID = 'plugin.video.e2m3u2bouquet'
 
 _DATA_DIR_CANDIDATES = (
-	# ArchivCZSK conventional path (preferovaná)
+	# ArchivCZSK conventional path (preferred)
 	'/usr/lib/enigma2/python/Plugins/Extensions/archivCZSK/resources/data/' + _ADDON_ID,
 	'/etc/archivczsk/' + _ADDON_ID,
 	'/etc/enigma2/' + _ADDON_ID,
-	# Posledný fallback ak žiadna z hore uvedených nie je writable
+	# last fallback when none of the above is writable
 	'/tmp',
 )
 
-# Cache: raz uložené, žiadne re-check pri každom volaní
+# cache: stored once, no re-check on every call
 _DATA_DIR_RESOLVED = None
 
 
 def _try_make_writable(path):
-	"""Skúsi vytvoriť adresár a otestovať writability. Vráti True/False."""
+	"""Tries to create the directory and tests writability. Returns True/False."""
 	try:
 		if not os.path.isdir(path):
 			os.makedirs(path)
@@ -45,13 +44,13 @@ def _try_make_writable(path):
 
 
 def get_data_dir():
-	"""Vráti adresár na ukladanie stamp/state súborov pluginu.
+	"""Returns the directory for the plugin's stamp/state files.
 
-	Lazily vyhľadá writable lokáciu (cache-uje výsledok). Pri prvom volaní
-	prejde _DATA_DIR_CANDIDATES, vytvorí prvú writable cestu a vráti ju.
-	Pri ďalších volaniach vráti cache-ovanú hodnotu (žiadne stat() volania).
+	Lazily finds a writable location (the result is cached). On the first call it
+	walks _DATA_DIR_CANDIDATES, creates the first writable path and returns it.
+	Later calls return the cached value (no stat() calls).
 
-	Garancia: vráti vždy writable string cestu. V najhoršom prípade /tmp.
+	Guarantee: always returns a writable string path. In the worst case /tmp.
 	"""
 	global _DATA_DIR_RESOLVED
 	if _DATA_DIR_RESOLVED is not None:
@@ -66,16 +65,16 @@ def get_data_dir():
 				pass
 			return _DATA_DIR_RESOLVED
 
-	# Theoretically nedosiahnuteľné, ale defensive
+	# theoretically unreachable, but defensive
 	_DATA_DIR_RESOLVED = '/tmp'
 	return _DATA_DIR_RESOLVED
 
 
 def data_path(name):
-	"""Vráti absolútnu cestu k súboru v data dir-u.
+	"""Returns the absolute path of a file in the data dir.
 
-	`name` je len base-name (žiadny prefix /tmp/, žiadne /).
-	Príklad: data_path('bouquet_refresh.stamp') ->
+	`name` is a base name only (no /tmp/ prefix, no /).
+	Example: data_path('bouquet_refresh.stamp') ->
 	         '/usr/lib/enigma2/.../plugin.video.tvheadend/bouquet_refresh.stamp'
 	"""
 	return os.path.join(get_data_dir(), name)

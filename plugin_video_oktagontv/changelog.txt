@@ -1,3 +1,8 @@
+1.1: 08.11.2026
+- záznam skončeného živého prenosu sa prehrá celý od začiatku (predtým len krátky koniec
+  a prehrávač hneď skončil)
+- úprava kódu (komentáre v angličtine)
+
 1.0.1: opravy z auditu kódu (27.9.2026)
 - zápasy v turnaji: záložný dopyt do Firestore sa použije len keď prvý dopyt zlyhá
   (chýbajúci index / HTTP 400), nie keď turnaj legitímne nemá žiadne videá; záložný

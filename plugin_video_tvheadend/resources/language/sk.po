@@ -793,10 +793,6 @@ msgid "Timeout (seconds)"
 msgstr "Časový limit (sekundy)"
 
 #. resources/settings.xml
-msgid "In-app player (live + DVR)"
-msgstr "Prehrávač v doplnku (live + DVR)"
-
-#. resources/settings.xml
 msgid "Default"
 msgstr "Predvolené"
 
@@ -865,8 +861,8 @@ msgid "For how many days to keep Enigma2 EPG history"
 msgstr "Pre koľko dní uchovať históriu Enigma2 EPG"
 
 #. resources/settings.xml
-msgid "Player used for userbouquet"
-msgstr "Prehrávač pre userbouquet"
+msgid "Player for userbouquet (DVB also in the addon)"
+msgstr "Prehrávač pre userbouquet (DVB aj v doplnku)"
 
 #. resources/settings.xml
 msgid "gstplayer"

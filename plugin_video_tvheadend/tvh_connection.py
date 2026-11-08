@@ -1,23 +1,19 @@
 # -*- coding: utf-8 -*-
 """
-ConnectionMixin — pripojenie/prihlasenie k Tvheadend serveru, kontrola stavu,
-login cache, watchdog a fast-recovery polling.
+ConnectionMixin - connection/login to the Tvheadend server, state check,
+login cache, watchdog and fast-recovery polling.
 
-Vyclenene z provider.py (refaktor 0.80.0, krok 7, posledny). Najcentralnejsi
-blok — riadi zivotny cyklus spojenia. Mix sa pripaja do
-TvheadendContentProvider cez dedicnost.
+The most central block - controls the connection life cycle. The mixin is
+attached to TvheadendContentProvider via inheritance.
 
-DOLEZITE: stav _TVH_LOGIN_CACHE / _WATCHDOG_STATE / _FAST_RECOVERY_STATE su
-mutable objekty z _common, ktore tieto metody menia VYHRADNE in-place
-(ziadny `global` + rebind). Import z _common preto zdiela ten isty objekt
-naprieč modulmi a mutacie su viditelne vsade — overene pri refaktore.
+IMPORTANT: the state _TVH_LOGIN_CACHE / _WATCHDOG_STATE / _FAST_RECOVERY_STATE
+are mutable objects from _common, which these methods change EXCLUSIVELY in-place
+(no `global` + rebind). An import from _common therefore shares the same object
+across modules and mutations are visible everywhere.
 
-Vlaknove workery (_loop, _poll_loop, _tick, _prefetch, _boot_epg_inject),
-eTimer, threading a imdb_lookup su nested/lokalne importy a cestuju s metodami.
-
-Bez zmeny spravania — iba presun metod.
-
-Kompatibilita: Python 2.7 + Python 3.x
+Thread workers (_loop, _poll_loop, _tick, _prefetch, _boot_epg_inject), eTimer,
+threading and imdb_lookup are nested/local imports and travel with the methods.
+Compatibility: Python 2.7 + Python 3.x
 """
 
 from __future__ import absolute_import, unicode_literals, print_function
@@ -33,9 +29,9 @@ from ._common import (
 	_maybe_cleanup_poster_cache,
 )
 
-# Bouquet generator je volitelny (mirror provider/actions): graceful
-# degradacia ak sa .bouquet modul nepodari naimportovat. Metody straz
-# cez `... and TvheadendBouquetXmlEpgGenerator is not None`.
+# the bouquet generator is optional (mirror of provider/actions): graceful
+# degradation when the .bouquet module fails to import. Methods guard with
+# `... and TvheadendBouquetXmlEpgGenerator is not None`.
 try:
 	from .bouquet import TvheadendBouquetXmlEpgGenerator
 except Exception:
@@ -55,7 +51,7 @@ class ConnectionMixin(object):
 				    noexit=True)
 			return False
 
-		# Python 2 – best-effort beh, len jednorazové upozornenie do logu
+		# Python 2 - best-effort run, only a one-time notice in the log
 		if sys.version_info[0] < 3:
 			if not getattr(self, '_py2_warned', False):
 				try:
@@ -65,24 +61,22 @@ class ConnectionMixin(object):
 					pass
 				self._py2_warned = True
 
-		# Vyčistenie poster cache (max raz za týždeň) – tu, nie v __init__
+		# clean the poster cache (at most once a week) - here, not in __init__
 		try:
 			_maybe_cleanup_poster_cache()
 		except Exception:
 			pass
 
-		# FIX 0.54beta: sync IMDb lookup feature flag s aktuálnym
-		# setting. Volá sa pri každom login() — toggle v Settings sa
-		# prejaví bez reštartu (framework volá login() po zmene
-		# settingov cez login_data_changed).
-		# FIX 0.57.0: cp.log_info() (framework logger) ide do archivCZSK.log.
-		# Predtým bol logging.getLogger() ktorý šiel do stdlib logger ktorý
-		# E2 nezachytí.
+		# sync the IMDb lookup feature flag with the current setting. Called on
+		# every login() - a toggle in Settings takes effect without a restart (the
+		# framework calls login() after a settings change via login_data_changed).
+		# cp.log_info() (the framework logger) goes to archivCZSK.log, the stdlib
+		# logger isn't captured by E2.
 		try:
 			from . import imdb_lookup as _imdb
 			raw = self.get_setting('online_metadata_lookup')
-			# ArchivCZSK vracia bool pre type="bool" settings, ale pre
-			# istotu akceptujeme aj "true"/"1"/True/1.
+			# ArchivCZSK returns bool for type="bool" settings, but to be safe
+			# "true"/"1"/True/1 are accepted too.
 			if isinstance(raw, bool):
 				enabled = raw
 			else:
@@ -96,17 +90,17 @@ class ConnectionMixin(object):
 			except Exception:
 				pass
 
-		# FIX 0.48: invalid-uj login cache pri každom login() volaní cez
-		# settings change. (Framework volá login_data_changed → login(silent=True)
-		# po zmene credentials.)
+		# invalidate the login cache on every login() call via a settings change.
+		# (The framework calls login_data_changed -> login(silent=True) after a
+		# change of the credentials.)
 		self._invalidate_tvh_login_cache()
 		try:
 			self.tvh.invalidate_auth_cache()
 		except Exception:
 			pass
 
-		# Test TVH connectivity (without raising — neúspech nezablokuje plugin,
-		# Settings menu ostane prístupný aj keď TVH dočasne nedostupný)
+		# test the TVH connectivity (without raising - a failure doesn't block the
+		# plugin, the Settings menu stays accessible even when TVH is temporarily down)
 		tvh_ok = False
 		if self.tvh.is_configured():
 			try:
@@ -114,48 +108,49 @@ class ConnectionMixin(object):
 				tvh_ok = True
 			except Exception:
 				tvh_ok = False
-		# Aktualizuj cache aby _check_tvh_silent() nešiel hneď znova na server
+		# update the cache so _check_tvh_silent() doesn't go to the server again right away
 		_TVH_LOGIN_CACHE['ts'] = int(time.time())
 		_TVH_LOGIN_CACHE['ok'] = tvh_ok
 
-		# TVH-related background work len pri funkčnom spojení
+		# TVH-related background work only with a working connection
 		if tvh_ok:
-			# Lazy inicializácia generátora bouquetu
+			# lazy initialisation of the bouquet generator
 			if self._bouquet_gen is None and TvheadendBouquetXmlEpgGenerator is not None:
 				try:
 					self._bouquet_gen = TvheadendBouquetXmlEpgGenerator(self)
 				except Exception:
 					self._bouquet_gen = None
 
-			# Spustiť picon download na pozadí (non-blocking)
+			# start the picon download in the background (non-blocking)
 			try:
 				self.tvh.init_picons_async()
 			except Exception:
 				pass
 
-			# HTSP: prefetch plných metadát (kanály+tagy+EPG+DVR) na pozadí,
-			# nech sú v cache keď user otvorí menu/archív. Beží v threade —
-			# neblokuje GUI. Prvé otvorenie počká ak prefetch ešte nedobehol.
+			# HTSP: prefetch of the full metadata (channels+tags+EPG+DVR) in the
+			# background, so it is in the cache when the user opens the menu/archive.
+			# Runs in a thread - doesn't block the GUI. The first opening waits if the
+			# prefetch hasn't finished yet.
 			try:
 				if self.tvh.is_htsp_mode():
 					import threading as _th
 					import time as _t
 					def _prefetch():
-						# 1) najprv RÝCHLO len kanály (channels_only, ~1-2s) —
-						#    naplní cache aby prvý klik na kanál po reboote
-						#    nemusel čakať na plný EPG+DVR fetch (~18s).
+						# 1) first FAST channels only (channels_only, ~1-2s) - fills
+						#    the cache so the first click on a channel after a reboot
+						#    doesn't have to wait for the full EPG+DVR fetch (~18s).
 						try:
 							self.tvh.htsp_fetch_metadata(with_epg=False,
 							                             channels_only=True)
 						except Exception:
 							pass
-						# 2) krátka pauza nech prípadný prvý stream/bouquet
-						#    refresh stihne použiť kanály z cache (lock voľný)
+						# 2) a short pause so a possible first stream/bouquet
+						#    refresh can use the channels from the cache (lock free)
 						try:
 							_t.sleep(8)
 						except Exception:
 							pass
-						# 3) potom plný fetch (EPG+DVR) pre archív/EPG
+						# 3) then the full fetch (EPG+DVR) for the archive/EPG
 						try:
 							self.tvh.htsp_fetch_metadata(with_epg=True)
 						except Exception:
@@ -164,17 +159,18 @@ class ConnectionMixin(object):
 			except Exception:
 				pass
 
-			# FIX 0.70.2 (Juraj): EPG injekcia VŽDY po štarte GUI/Enigma2.
+			# EPG injection ALWAYS after a GUI/Enigma2 start.
 			_boot_inject_started = False
-			# Framework pri štarte sám spúšťa loop(refresh bouquet) +
-			# loop_changed(refresh xmlepg) pre každý doplnok — ALE xmlepg bez
-			# force, takže keď sa checksum nezmenil (epg.dat prežil reštart),
-			# export sa PRESKOČÍ a pri vyčistenej cache by EPG chýbalo.
-			# Riešenie: NEvoláme vlastný refresh_bouquet (to robí framework —
-			# volať ho druhýkrát súbežne = race condition), ale počkáme kým
-			# framework dokončí štartový bouquet refresh (bouquet_refresh_running
-			# flag) a potom VYNÚTIME jeden xmlepg export (force=True). Beží
-			# na pozadí (thread) aby neblokoval login/GUI. Raz za beh pluginu.
+			# On start the framework itself runs loop(refresh bouquet) +
+			# loop_changed(refresh xmlepg) for every addon - BUT xmlepg without
+			# force, so when the checksum didn't change (epg.dat survived the restart),
+			# the export is SKIPPED and with a cleared cache the EPG would be missing.
+			# Solution: our own refresh_bouquet is NOT called (the framework does it -
+			# calling it a second time concurrently = race condition), instead we wait
+			# until the framework finishes its start bouquet refresh
+			# (bouquet_refresh_running flag) and then FORCE one xmlepg export
+			# (force=True). Runs in the background (thread) so it doesn't block the
+			# login/GUI. Once per plugin run.
 			if self._bouquet_gen is not None and not self._epg_injected_this_boot:
 				try:
 					if bool(self._bouquet_gen.get_setting('enable_userbouquet')):
@@ -185,27 +181,27 @@ class ConnectionMixin(object):
 
 						def _boot_epg_inject():
 							try:
-								# Počkaj kým framework dokončí svoj štartový
-								# bouquet refresh (max ~90s), nech nekolíduje
-								# load_channel_list ani enigma EPG zápis.
+								# wait until the framework finishes its start
+								# bouquet refresh (max ~90s), so load_channel_list and the
+								# enigma EPG write don't collide.
 								for _ in range(90):
 									if not getattr(self._bouquet_gen,
 									                'bouquet_refresh_running', False):
 										break
 									_time_mod.sleep(1)
-								# malá rezerva nech dobehne aj framework-ov
-								# (neforced) xmlepg ktorý beží hneď po bouquete
+								# a small margin so the framework's (non-forced)
+								# xmlepg that runs right after the bouquet finishes too
 								_time_mod.sleep(3)
-								self.log_info('[Tvheadend.bouquet] štartová EPG '
-								              'injekcia (po reštarte GUI/E2) — '
-								              'vynucujem export (force)')
+								self.log_info('[Tvheadend.bouquet] startup EPG '
+								              'injection (after GUI/E2 restart) - '
+								              'forcing export (force)')
 								self._bouquet_gen.refresh_xmlepg(force=True)
-								self.log_info('[Tvheadend.bouquet] štartová EPG '
-								              'injekcia dokončená')
+								self.log_info('[Tvheadend.bouquet] startup EPG '
+								              'injection finished')
 							except Exception as _be:
 								try:
-									self.log_error('[Tvheadend.bouquet] štartová '
-									               'EPG injekcia zlyhala: %s' % _be)
+									self.log_error('[Tvheadend.bouquet] startup '
+									               'EPG injection failed: %s' % _be)
 								except Exception:
 									pass
 
@@ -215,97 +211,93 @@ class ConnectionMixin(object):
 						_bt.start()
 				except Exception as e:
 					try:
-						self.log_error('[Tvheadend.bouquet] štartová EPG injekcia '
-						               'naplánovanie zlyhalo: %s' % e)
+						self.log_error('[Tvheadend.bouquet] startup EPG injection '
+						               'scheduling failed: %s' % e)
 					except Exception:
 						pass
 
-			# Export bouquet/EPG na pozadí s TTL ochranou (pre silent re-login
-			# z HTTP handlera). Preskočíme ak práve bežala štartová injekcia
-			# vyššie — tá už robí plný force refresh, druhé volania by len
-			# zbytočne kolidovali (bouquet_refresh_running by ich aj tak skipol).
+			# bouquet/EPG export in the background with TTL protection (for a silent
+			# re-login from the HTTP handler). Skipped when the start injection above
+			# just ran - it already does a full force refresh, further calls would only
+			# collide needlessly (bouquet_refresh_running would skip them anyway).
 			if self._bouquet_gen is not None and not _boot_inject_started:
 				try:
 					self._maybe_trigger_exports(silent=bool(silent))
 				except Exception:
 					pass
 
-				# Auto-refresh bouquetu + EPG podľa nastaveného intervalu (4/8/16/24h)
+				# auto-refresh of the bouquet + EPG by the configured interval (4/8/16/24h)
 				try:
 					self._maybe_auto_refresh_bouquet()
 				except Exception:
 					pass
 
-			# FIX 0.58.2 (skyjet PR #22 review #11 follow-up): nezávislý EPG
-			# auto-inject odstránený — framework `BouquetXmlEpgGenerator`
-			# automaticky volá `refresh_xmlepg()` každé 4 hodiny + pri
-			# settings change keď je `enable_xmlepg=True`. Plus podľa
-			# `bouquet_refresh_interval` sa znova aj triggeruje cez
-			# `_maybe_auto_refresh_bouquet()` ktoré sa volá vyššie.
+			# No independent EPG auto-inject - the framework `BouquetXmlEpgGenerator`
+			# calls `refresh_xmlepg()` every 4 hours + on a settings change when
+			# `enable_xmlepg=True`. In addition it is triggered by
+			# `bouquet_refresh_interval` via `_maybe_auto_refresh_bouquet()` above.
 
-		# FIX 0.57.0 (skyjet PR #22 review #10/#11): M3U manager init
-		# odstránený — extrahovaný do plugin.video.e2m3u2bouquet.
 
-		# FIX 0.48: watchdog timer — spustí sa raz pri prvom login()
-		# (preload="yes" v addon.xml znamená že login beží pri boot-e E2).
-		# Pravidelne (5 min) volá _check_tvh_silent(force=True), a keď
-		# detekuje OFFLINE → ONLINE prechod, automaticky spustí bouquet
-		# refresh + picon download. Tým sa odstráni potreba manuálne
-		# otvoriť plugin po reštarte TVH servera.
+		# watchdog timer - started once on the first login() (preload="yes" in
+		# addon.xml means the login runs on E2 boot). Periodically (5 min) calls
+		# _check_tvh_silent(force=True) and when it detects an OFFLINE -> ONLINE
+		# transition, it starts a bouquet refresh + picon download automatically.
+		# This removes the need to open the plugin manually after a TVH server
+		# restart.
 		try:
 			self._maybe_start_watchdog()
 		except Exception:
 			pass
 
-		# Pozn.: Dialóg "Plugin nie je nakonfigurovaný" sa zobrazí z root()
-		# vyhodením AddonErrorException — framework ho v run() zachytí cez
-		# `except AddonErrorException: client.showError(str(e))`. Tu v login()
-		# nezobrazujeme nič (vždy vrátime True), aby framework dostal kontrolu
-		# nad volaním root().
+		# Note: the "Plugin is not configured" dialog is shown from root() by
+		# raising AddonErrorException - the framework catches it in run() via
+		# `except AddonErrorException: client.showError(str(e))`. Nothing is shown
+		# here in login() (always returns True), so the framework gets control over
+		# calling root().
 
-		# Vždy vracia True aby framework načítal root() - bez ohľadu na TVH stav.
-		# Jednotlivé root() / live_root() / archive_channels() si overia
-		# TVH login podľa potreby cez _check_tvh_silent().
+		# always returns True so the framework loads root() - regardless of the TVH state.
+		# The individual root() / live_root() / archive_channels() verify the
+		# TVH login as needed via _check_tvh_silent().
 		return True
 
 
 	def _quick_login_for_http_handler(self):
-		"""FIX 0.48: light-weight login pre HTTP handler.
+		"""Light-weight login for the HTTP handler.
 
-		Predtým HTTP handler `get_url_by_channel_key()` volal plný `login(silent=True)`,
-		ktorý pri každom playback-u kanála spravil:
-		  - _maybe_cleanup_poster_cache (rýchle, ale beží)
+		A full `login(silent=True)` from the HTTP handler `get_url_by_channel_key()`
+		would do on every channel playback:
+		    - _maybe_cleanup_poster_cache (fast, but runs)
 		  - lazy init bouquet generator
-		  - init_picons_async (spawn threadu zakaždým — _picon_worker_lock
-		    zabráni paralelnému downloadu, ale stále zbytočný thread overhead)
+		    - init_picons_async (spawns a thread every time - _picon_worker_lock
+		        prevents a parallel download, but it is still needless thread overhead)
 		  - _maybe_trigger_exports + _maybe_auto_refresh_bouquet
 
-		Pre HTTP handler stačí overiť TVH konektivitu cez cache.
-		Bouquet refresh / picon download spustí watchdog alebo plný login().
+		For the HTTP handler it is enough to verify the TVH connectivity via the cache.
+		The bouquet refresh / picon download is started by the watchdog or a full login().
 		"""
 		if not self.tvh.is_configured():
 			return False
 		try:
-			# Použi cache (default 30s) — pri streamovaní mnoho channels
-			# za sekundu by sme inak hammerovali TVH /api/serverinfo.
+			# use the cache (default 30s) - when streaming, many channels a second
+			# would otherwise hammer TVH /api/serverinfo.
 			return self._check_tvh_silent()
 		except Exception:
 			return False
 
 
 	def _maybe_start_watchdog(self):
-		"""Spustí periodický watchdog timer ktorý detekuje návrat TVH online.
+		"""Starts a periodic watchdog timer that detects TVH coming back online.
 
-		FIX 0.48: bez tohto musel užívateľ po reštarte TVH servera buď
-		otvoriť plugin v GUI alebo počkať na ďalší pokus o stream.
-		Watchdog beží na pozadí (eTimer + fallback threading) a:
-		  - každých 5 minút volá _check_tvh_silent(force=True)
-		  - ak detekuje OFFLINE→ONLINE prechod, spustí na pozadí:
-		      a) bouquet refresh (cez existujúci _bouquet_gen)
-		      b) picon download (cez init_picons_async)
-		  - ak je ONLINE, ešte navyše kontroluje či nezbehol auto-refresh
-		    bouquet interval (užitočné keď používateľ ROZHODNE neotvára
-		    plugin v GUI a HTTP handler sa tiež nepoužíva)
+		Without it the user had to either open the plugin in the GUI or wait for the
+		next stream attempt after a TVH server restart. The watchdog runs in the
+		background (eTimer + threading fallback) and:
+		    - calls _check_tvh_silent(force=True) every 5 minutes
+		    - when it detects an OFFLINE->ONLINE transition, it starts in the background:
+		            a) a bouquet refresh (via the existing _bouquet_gen)
+		            b) a picon download (via init_picons_async)
+		    - when ONLINE, it additionally checks whether the bouquet auto-refresh
+		        interval elapsed (useful when the user never opens the plugin in the GUI
+		        and the HTTP handler isn't used either)
 		"""
 		if _WATCHDOG_STATE['started']:
 			return
@@ -317,25 +309,23 @@ class ConnectionMixin(object):
 				_WATCHDOG_STATE['last_state'] = now_ok
 
 				if now_ok and prev is False:
-					# OFFLINE → ONLINE prechod
+					# OFFLINE -> ONLINE transition
 					try:
 						self.log_info('[Tvheadend] watchdog: TVH back online — '
 						      'triggering bouquet + picon refresh')
 					except Exception:
 						pass
-					# Lazy-init bouquet gen ak ešte nie je
+					# lazy-init the bouquet gen if not yet
 					if self._bouquet_gen is None and TvheadendBouquetXmlEpgGenerator is not None:
 						try:
 							self._bouquet_gen = TvheadendBouquetXmlEpgGenerator(self)
 						except Exception:
 							pass
-					# Background refresh (non-blocking)
+					# background refresh (non-blocking)
 					if self._bouquet_gen is not None:
 						try:
-							# FIX 0.71.0 (audit): predtým refresh_userbouquet_start()
-							# — tá v base class NEEXISTUJE → ticho padla do except,
-							# takže po návrate TVH online sa bouquet/EPG NEobnovil.
-							# bouquet_settings_changed reťazí refresh_bouquet → EPG.
+							# bouquet_settings_changed chains refresh_bouquet -> EPG,
+							# so the bouquet/EPG is renewed after TVH comes back online.
 							self._bouquet_gen.bouquet_settings_changed('watchdog_online', None)
 							with open(_BOUQUET_REFRESH_STAMP, 'w') as f:
 								f.write(str(int(time.time())))
@@ -346,22 +336,22 @@ class ConnectionMixin(object):
 					except Exception:
 						pass
 
-				# Pravidelná kontrola auto-refresh aj keď user neotvoril plugin
+				# periodic auto-refresh check even when the user didn't open the plugin
 				if now_ok and self._bouquet_gen is not None:
 					try:
 						self._maybe_auto_refresh_bouquet()
 					except Exception:
 						pass
-					# FIX 0.58.2: EPG auto-inject odstránený z watchdog —
-					# framework sám trigger-uje refresh_xmlepg po
-					# refresh_bouquet keď je enable_xmlepg=True.
+					# no EPG auto-inject in the watchdog - the framework itself
+					# triggers refresh_xmlepg after refresh_bouquet when
+					# enable_xmlepg=True.
 			except Exception as e:
 				try:
 					self.log_info('[plugin.tvheadend]watchdog error: %s' % e)
 				except Exception:
 					pass
 
-		# Skús enigma eTimer, fallback threading
+		# try the enigma eTimer, fallback threading
 		try:
 			from enigma import eTimer
 			t = eTimer()
@@ -370,7 +360,7 @@ class ConnectionMixin(object):
 			except Exception:
 				pass
 			t.callback.append(_tick)
-			# False = opakovaný timer (nie singleshot)
+			# False = repeating timer (not singleshot)
 			t.start(_WATCHDOG_INTERVAL_MS, False)
 			_WATCHDOG_STATE['timer'] = t
 			_WATCHDOG_STATE['started'] = True
@@ -380,7 +370,7 @@ class ConnectionMixin(object):
 			except Exception:
 				pass
 		except ImportError:
-			# Fallback: daemon thread + Event.wait
+			# fallback: daemon thread + Event.wait
 			import threading as _th
 			ev = _th.Event()
 			_WATCHDOG_STATE['stop_event'] = ev
@@ -398,30 +388,27 @@ class ConnectionMixin(object):
 
 
 	def _check_tvh_silent(self, force=False):
-		"""Vráti True ak TVH server je nakonfigurovaný a prihlásenie funguje.
+		"""Returns True when the TVH server is configured and the login works.
 
-		FIX 0.48: TTL cache.
-		FIX 0.48h: asymetrické TTL (30s pri úspechu, 5s pri zlyhaní) — keď
-		TVH transient failne, ďalší pokus zbehne čoskoro. + 'reason' tracking
-		('not_configured' / 'unreachable' / 'ok') pre rozlíšenie chybových
-		stavov v root().
-		FIX 0.48i:
-		  - pri prvom zlyhaní okamžitý retry s force_reauth=True (handluje
-		    digest auth nonce expiry — TVH server občas odhodí nonce po
-		    niekoľkých minútach idle, requests knižnica si občas nestihne
-		    obnoviť stav medzi thread-mi)
-		  - keď check stále zlyhá, spustí sa background fast-recovery poll
-		    cez _maybe_start_fast_recovery_poll() — užívateľ nebude musieť
-		    tlačiť retry manuálne; po naskočení TVH sa cache aktualizuje
-		    ticho a ďalšia navigácia zafunguje
+		TTL cache with an asymmetric TTL (30s on success, 5s on failure) - when TVH
+		fails transiently, the next attempt runs soon. 'reason' tracking
+		('not_configured' / 'unreachable' / 'ok') distinguishes the error states in
+		root().
+		Details:
+		    - on the first failure an immediate retry with force_reauth=True (handles
+		        the digest auth nonce expiry - the TVH server occasionally drops the nonce
+		        after a few minutes idle and requests doesn't always manage to renew the
+		        state between threads)
+		    - when the check still fails, a background fast-recovery poll starts via
+		        _maybe_start_fast_recovery_poll() - the user doesn't have to press retry
+		        manually; after TVH comes up the cache is updated silently and the next
+		        navigation works
 
-		Volajúci môže zistiť dôvod cez get_tvh_state() metódu nižšie.
+		The caller can find the reason via the get_tvh_state() method below.
 
-		FIX 0.50beta: zdieľaný core (_do_tvh_login_check) s
-		_check_tvh_silent_no_recurse_for_poll — eliminuje DRY violation
-		ktorá vyžadovala udržiavať dve takmer identické kópie tej istej
-		logiky (oba volajú check_login + force_reauth retry + cache
-		update). Verzia bez recurse je iba flag `start_recovery_on_fail`.
+		Shares the core (_do_tvh_login_check) with
+		_check_tvh_silent_no_recurse_for_poll; the variant without recursion is only
+		the `start_recovery_on_fail` flag.
 		"""
 		now = int(time.time())
 		c = _TVH_LOGIN_CACHE
@@ -433,15 +420,13 @@ class ConnectionMixin(object):
 
 
 	def _do_tvh_login_check(self, start_recovery_on_fail):
-		"""FIX 0.50beta: zdieľaný core pre _check_tvh_silent +
-		_check_tvh_silent_no_recurse_for_poll.
+		"""Shared core for _check_tvh_silent + _check_tvh_silent_no_recurse_for_poll.
 
-		Vykoná dvojfázový check (prvý pokus + force_reauth retry),
-		aktualizuje module-level _TVH_LOGIN_CACHE, a (ak je
-		start_recovery_on_fail=True) pri zlyhaní spustí background
-		fast-recovery poll cez _maybe_start_fast_recovery_poll.
+		Performs a two-phase check (first attempt + force_reauth retry), updates the
+		module-level _TVH_LOGIN_CACHE and (when start_recovery_on_fail=True) starts the
+		background fast-recovery poll via _maybe_start_fast_recovery_poll on failure.
 
-		Vráti True/False.
+		Returns True/False.
 		"""
 		now = int(time.time())
 		c = _TVH_LOGIN_CACHE
@@ -453,9 +438,9 @@ class ConnectionMixin(object):
 			c['last_error'] = ''
 			return False
 
-		# Dvojfázový check: prvý pokus na existujúcom auth state,
-		# druhý pokus s freshým HTTPDigestAuth (force_reauth=True)
-		# rieši digest auth nonce expiry po idle period.
+		# two-phase check: first attempt on the existing auth state,
+		# second attempt with a fresh HTTPDigestAuth (force_reauth=True)
+		# handles the digest auth nonce expiry after an idle period.
 		err = ''
 		ok = False
 		try:
@@ -464,7 +449,7 @@ class ConnectionMixin(object):
 		except Exception as e:
 			err = str(e)
 			try:
-				time.sleep(0.3)  # malé čakanie na sieťovú stabilizáciu
+				time.sleep(0.3)  # short wait for the network to settle
 				self.tvh.check_login(force_reauth=True)
 				ok = True
 				err = ''
@@ -476,11 +461,11 @@ class ConnectionMixin(object):
 			except Exception as e2:
 				err = str(e2)
 
-		# FIX 1.0.1: odmietnutie pre limit sucasnych spojeni NIE JE vypadok.
-		# Server bezi, len je obsadeny (typicky bezi live stream). Predtym sa
-		# to vyhodnotilo ako 'unreachable', plugin sa prepol do chyboveho menu
-		# a este spustil fast-recovery poll, ktory kazdych 10 sekund 30x za
-		# sebou skusal dalsie spojenia — vsetky rovnako odmietnute.
+		# a refusal because of the concurrent connection limit is NOT an outage.
+		# The server runs, it is only busy (typically a live stream runs). It used
+		# to be evaluated as 'unreachable', the plugin switched to the error menu
+		# and also started the fast-recovery poll, which tried further connections
+		# every 10 seconds 30x in a row - all refused the same way.
 		if not ok:
 			try:
 				if self.tvh.htsp_connlimit_active():
@@ -503,9 +488,9 @@ class ConnectionMixin(object):
 		return ok
 
 	def _add_connlimit_notice(self):
-		"""FIX 1.0.1: ak server prave odmieta spojenia pre limit, vysvetli to
-		uzivatelovi namiesto vseobecneho "nepodarilo sa nacitat". Vrati True
-		ak polozku pridala."""
+		"""When the server is refusing connections because of the limit right now,
+		explain it to the user instead of a generic "failed to load". Returns True
+		when it added an item."""
 		try:
 			if not self.tvh.htsp_connlimit_active():
 				return False
@@ -520,36 +505,36 @@ class ConnectionMixin(object):
 
 
 	def get_tvh_state(self):
-		"""FIX 0.48h: vráti tuple (ok, reason, last_error) pre nadradenú logiku."""
+		"""Returns the tuple (ok, reason, last_error) for the higher-level logic."""
 		c = _TVH_LOGIN_CACHE
 		return (c['ok'], c.get('reason'), c.get('last_error') or '')
 
 
 	def _invalidate_tvh_login_cache(self):
-		"""Vynúti čerstvý check pri ďalšom _check_tvh_silent()."""
+		"""Forces a fresh check on the next _check_tvh_silent()."""
 		_TVH_LOGIN_CACHE['ts'] = 0
 
 
 	def _maybe_start_fast_recovery_poll(self):
-		"""FIX 0.48i: spustí background poll thread ktorý každých 10s skúša
-		TVH check, kým TVH neobnovuje. Max 5 minút (30 pokusov), potom sa
-		zastaví — watchdog tick (každých 5 min) obnoví normálny cyklus.
+		"""Starts a background poll thread that tries the TVH check every 10s until
+		TVH recovers. Max 5 minutes (30 attempts), then it stops - the watchdog tick
+		(every 5 min) restores the normal cycle.
 
-		Cieľ: užívateľ nemusí ručne stláčať Retry po TVH transient failure.
-		Po naskočení TVH sa cache silently aktualizuje na ok=True a ďalšia
-		navigácia uvidí všetko v poriadku.
+		Goal: the user doesn't have to press Retry manually after a TVH transient
+		failure. After TVH comes up the cache silently switches to ok=True and the
+		next navigation sees everything fine.
 
-		Idempotentné: ak už beží, druhé volanie nič nespraví.
+		Idempotent: when it already runs, a second call does nothing.
 
-		FIX 0.50beta: check-and-set chránený _FAST_RECOVERY_LOCK proti
-		race condition keď 2+ threads zavolajú túto metódu súčasne.
+		The check-and-set is protected by _FAST_RECOVERY_LOCK against a race
+		condition when 2+ threads call this method at once.
 		"""
 		import threading as _th
-		# FIX 0.50beta: atomic check-and-set namiesto zraniteľnej
-		# kombinácie `if not running: ... running = True`
+		# atomic check-and-set instead of the vulnerable
+		# `if not running: ... running = True` combination
 		with _FAST_RECOVERY_LOCK:
 			if _FAST_RECOVERY_STATE.get('running'):
-				return  # už beží
+				return  # already running
 			ev_stop = _th.Event()
 			_FAST_RECOVERY_STATE['stop_event'] = ev_stop
 			_FAST_RECOVERY_STATE['running'] = True
@@ -562,11 +547,11 @@ class ConnectionMixin(object):
 			except Exception:
 				pass
 			for attempt in range(_FAST_RECOVERY_MAX_ATTEMPTS):
-				# Event.wait s timeout — kedykoľvek možno cancelnúť cez set()
+				# Event.wait with timeout - can be cancelled any time via set()
 				if ev_stop.wait(_FAST_RECOVERY_INTERVAL_SEC):
 					break  # cancelled
 				try:
-					# force=True aby sme obišli TTL cache (5s je ešte v platnosti)
+					# force=True to bypass the TTL cache (the 5s is still valid)
 					ok = self._check_tvh_silent_no_recurse_for_poll()
 					if ok:
 						try:
@@ -579,9 +564,9 @@ class ConnectionMixin(object):
 						break
 				except Exception:
 					pass
-			# FIX 0.50beta: reset running flag pod lockom, rovnaký lock
-			# ako check-and-set v _maybe_start_fast_recovery_poll, aby
-			# následné volanie videlo running=False atomicky
+			# reset the running flag under the lock, the same lock as the
+			# check-and-set in _maybe_start_fast_recovery_poll, so a
+			# following call sees running=False atomically
 			with _FAST_RECOVERY_LOCK:
 				_FAST_RECOVERY_STATE['running'] = False
 			try:
@@ -596,13 +581,11 @@ class ConnectionMixin(object):
 
 
 	def _check_tvh_silent_no_recurse_for_poll(self):
-		"""FIX 0.48i: variant _check_tvh_silent ktorý sa NEZAVOLÁVA
-		fast-recovery (lebo my SME fast-recovery). Pomáha vyhnúť sa
-		rekurzii / opakovanému spawnu thread-ov.
+		"""Variant of _check_tvh_silent that does NOT call the fast-recovery (because
+		we ARE the fast-recovery). Helps to avoid recursion / repeated thread spawns.
 
-		FIX 0.50beta: namiesto duplicitnej kópie celej _check_tvh_silent
-		logiky (auth retry, cache update, ...) volá zdieľaný core
-		_do_tvh_login_check(start_recovery_on_fail=False).
+		Calls the shared core _do_tvh_login_check(start_recovery_on_fail=False)
+		instead of a duplicate copy of the whole _check_tvh_silent logic.
 		"""
 		return self._do_tvh_login_check(start_recovery_on_fail=False)
 
@@ -610,36 +593,36 @@ class ConnectionMixin(object):
 
 
 	def _guess_tvh_error_hint(self, err):
-		"""FIX 0.50beta: z technickej chybovej hlášky requests/urllib odhadne
-		user-friendly hint čo má užívateľ skontrolovať v Nastaveniach.
+		"""Guesses a user friendly hint from a technical requests/urllib error
+		message, saying what the user should check in the Settings.
 
-		Pokrýva typické dôvody zlyhania pripojenia na TVH:
-		- DNS chyba (Name or service not known, gaierror, getaddrinfo failed)
+		Covers the typical reasons of a failed connection to TVH:
+		- DNS error (Name or service not known, gaierror, getaddrinfo failed)
 		  → "Server name not found — check 'host' in Settings"
-		- Connection refused (TVH neštartol alebo zlý port)
+		- connection refused (TVH not started or wrong port)
 		  → "Connection refused — wrong port or TVH not running"
-		- Timeout (sieťová routovacia chyba alebo blokovaný firewall)
+		- timeout (network routing error or a blocking firewall)
 		  → "Connection timeout — check IP/host and firewall"
-		- 401 Unauthorized (zlé credentials)
+		- 401 Unauthorized (wrong credentials)
 		  → "Authentication failed — check username/password"
-		- 403 Forbidden (user nemá oprávnenia)
+		- 403 Forbidden (the user lacks permissions)
 		  → "Forbidden — TVH user lacks permissions"
-		- 404 Not Found (zlá API cesta — neštandardný TVH build?)
+		- 404 Not Found (wrong API path - non-standard TVH build?)
 		  → "API endpoint not found — wrong TVH version?"
-		- Iné: vráti None (volajúci ukáže len raw error riadok)
+		- other: returns None (the caller shows only the raw error line)
 		"""
 		if not err:
 			return None
 		e = str(err).lower()
-		# FIX 1.0.0 (audit): limit súbežných spojení sa musí rozlíšiť PRED
-		# ostatnými vzormi — hláška obsahuje slovo "spojen", ktoré by inak
-		# nesprávne padlo do všeobecnej sieťovej vetvy. Toto nie je porucha
-		# siete ani zlé heslo, len obsadený server.
+		# the concurrent connection limit must be distinguished BEFORE the other
+		# patterns - the message contains a word that would otherwise wrongly fall
+		# into the generic network branch. It is not a network fault nor a wrong
+		# password, only a busy server.
 		if 'connlimit' in e or 'limit súbežných' in e or 'limit sucasnych' in e:
 			return self._("⚠ Tvheadend refused the connection — user connection "
 			              "limit reached (a stream is probably running). "
 			              "Credentials are fine.")
-		# Poradie matters — niektoré errors môžu mať viacero kľúčových slov
+		# order matters - some errors may have several keywords
 		if ('name or service not known' in e or 'gaierror' in e or
 		    'getaddrinfo failed' in e or 'temporary failure in name resolution' in e or
 		    'nodename nor servname' in e):
@@ -662,16 +645,15 @@ class ConnectionMixin(object):
 
 
 	def _render_tvh_error_lines(self, err, max_lines=3, max_chars=150):
-		"""FIX 0.48i: rozdelí multi-line error string a pridá ho ako 1-3
-		add_dir položky. Cieľ: aby užívateľ videl aj underlying error
-		(typicky druhý riadok z api_get wrapper-a), nie len wrapper text
-		"Tvheadend API request failed.".
+		"""Splits a multi-line error string and adds it as 1-3 add_dir items. Goal:
+		the user sees the underlying error too (typically the second line from the
+		api_get wrapper), not only the wrapper text "Tvheadend API request failed.".
 
-		Volajúci je zodpovedný za pridanie retry položky pred týmto.
+		The caller is responsible for adding the retry item before this.
 		"""
 		if not err:
 			return
-		# Rozdeľ na riadky, vyfiltruj prázdne, oreže každý na max_chars
+		# split into lines, filter empty ones, trim each to max_chars
 		parts = [p.strip() for p in err.split('\n') if p.strip()]
 		for i, part in enumerate(parts[:max_lines]):
 			prefix = "✗ " if i == 0 else "  → "

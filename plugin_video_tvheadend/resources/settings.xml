@@ -13,20 +13,10 @@
 			 values="auto;Auto|digest;Digest|basic;Basic|none;None" default="auto"/>
 	<setting label="TVH stream profile" type="keyenum" id="profile"
 			 values="pass;pass|mpegts;mpegts|matroska;matroska|htsp;htsp|webtv-h264-aac-matroska;webtv-h264-aac-matroska|webtv-h264-aac-mpegts;webtv-h264-aac-mpegts" default="pass"/>
-	<!-- 1.0.2: vlastny nazov stream profilu (napr. vlastny transkodovaci profil
-	     na serveri). Ak je vyplneny, ma prednost pred vyberom vyssie. -->
+	<!-- Custom stream profile name (e.g. an own transcoding profile on the server).
+	     When filled in, it takes precedence over the selection above. -->
 	<setting label="Custom stream profile name (overrides the list above)" type="text" id="profile_custom" default=""/>
 	<setting label="Timeout (seconds)" type="text" id="loading_timeout" default="15"/>
-
-	<!-- 0.72.0: vlastny vyber prehravaca pre prehravanie priamo v doplnku
-	     (in-app) — pre LIVE kanal aj ARCHIV/DVR. "DVB (OE>=2.5)" vynuti
-	     service ref typu 1 (forced_player=1) -> HW demux -> nativne DVB
-	     titulky/teletext. "Default" = necha frameworkovy prehravac
-	     (Pouzivat prehravac). Frameworkovy "Pouzivat prehravac" doplnit o
-	     DVB nejde (framework si ho injektuje sam), preto samostatna volba.
-	     DVB vyzaduje BASIC auth na TVH serveri (Auth type = Both/Plain). -->
-	<setting label="In-app player (live + DVR)" id="inapp_player" type="enum"
-			 lvalues="Default|DVB (OE&gt;=2.5)" default="0"/>
 
 	<category label="Userbouquet">
 		<setting label="Automatically export channel list as userbouquet"
@@ -48,41 +38,29 @@
 		<setting label="Custom bouquet display name (Radio)"
 				 id="userbouquet_custom_name_radio" type="text" default="Tvheadend Radio" />
 
-		<!-- FIX 0.58.2 (skyjet PR #22 review #11 follow-up):
-		     `tvh_epg_inject_interval` custom keyenum + `enigmaepg_days` boli
-		     nahradené framework default settings names:
-		     - `enable_xmlepg` (bool toggle, framework auto-triggeruje
-		       EnigmaEpgGenerator každé 4 hodiny + pri settings change)
-		     - `xmlepg_days` (počet dní EPG history)
-		     Custom `inject_tvh_epg_into_enigma()` + `epg_injector.py` modul
-		     odstránené — framework EnigmaEpgGeneratorTemplate to robí
-		     natívne cez `get_xmlepg_channels()` + `get_epg()` ktoré plugin
-		     už implementuje. -->
+		<!-- Framework setting names: enable_xmlepg (the framework triggers
+		     EnigmaEpgGenerator every 4 hours + on settings change) and xmlepg_days;
+		     the EPG comes from get_xmlepg_channels() + get_epg(). -->
 		<setting label="Auto-inject EPG into Enigma2 (no epgimport plugin needed)"
 				 id="enable_xmlepg" type="bool" default="true"/>
 
 		<setting label="Automatically download picons when exporting userbouquet"
 				 id="enable_picons" type="bool" default="false" />
 
-		<!-- FIX 0.57.0 (skyjet PR #22 review #13): picon_save_srp toggle
-		     odstránený. Framework ukladá picons VŽDY v SRP formáte (Service
-		     Reference Pattern, unique per channel) — žiadny SNP duplicate.
-		     SNP picons by mohli prepísať picons od iných pluginov (Sat>IP,
-		     alternatívne providers). Aj OpenATV/OpenPLI hľadajú primárne SRP,
-		     potom fallback na SNP — SRP-only setup je vždy správny.
-		     Predtým 0.50beta-0.56beta mali toggle pre SRP-on-top-of-SNP. -->
-
 		<setting label="For how many days to keep Enigma2 EPG history"
 				 id="xmlepg_days" type="enum" lvalues="1|2|3|4|5|6|7|14" default="7"/>
 
-		<!-- 0.72.0: 4. volba "DVB (OE>=2.5)" (index 3) = nativny DVB player.
-		     Pri jej vybere sa kanaly v userbouquete zapisu ako service ref
-		     typu 1 (eServiceFactoryDVB) s priamou TVH stream URL namiesto
-		     Playlive proxy -> HW demux, nizsia latencia, nativne DVB titulky.
-		     POZOR: nativny DVB http zdroj robi BASIC auth. TVH server musi
-		     mat Authentication type = "Both plain and digest" (alebo "Plain"),
-		     inak DVB chain neoveri. Creds idu do userbouquetu citatelne. -->
-		<setting label="Player used for userbouquet" id="player_name" type="enum"
+		<!-- 4th option "DVB (OE>=2.5)" (index 3) = native DVB player.
+		     The userbouquet channels are written as service refs of type 1
+		     (eServiceFactoryDVB) with the direct TVH stream URL instead of
+		     the Playlive proxy -> HW demux, lower latency, native DVB subtitles.
+		     NOTE: the native DVB http source uses BASIC auth. The TVH server must
+		     have Authentication type = "Both plain and digest" (or "Plain"),
+		     otherwise the DVB chain fails. The credentials are readable in the userbouquet.
+		     With DVB selected, live channels started from the addon menu are played via
+		     the native DVB player too (DVB subtitles). Recordings, and live channels with
+		     other options, use the framework "Use player" setting. -->
+		<setting label="Player for userbouquet (DVB also in the addon)" id="player_name" type="enum"
 				 lvalues="Default|gstplayer|exteplayer3|DVB (OE&gt;=2.5)" default="0"/>
 	</category>
 
@@ -90,18 +68,16 @@
 		<setting label="Archive: max items from DVR" type="text" id="dvr_limit" default="0"/>
 		<setting label="Archive: max number of days (0=no limit)" type="text" id="archive_days_limit" default="0"/>
 
-		<!-- FIX 0.55beta: Resume playback + watched marker (sosáč-style).
-		     Default ON. Tracking position pri end playback eventu cez
-		     ArchivCZSK stats() framework callback; pri ďalšom play_dvr()
-		     sa resume_time_sec naplní z watched_history.json. Hviezdička
-		     ' *' v archive listingu pre entries pozreté nad 80 % duration. -->
+		<!-- Resume playback + watched marker. The position is tracked on the end of
+		     playback via the ArchivCZSK stats() callback; the next play_dvr() fills
+		     resume_time_sec from watched_history.json. ' *' in the archive listing
+		     marks entries watched over 80 % of the duration. -->
 		<setting label="Continue playback (remember last position)"
 				 id="save_last_play_pos" type="bool" default="true"/>
 
-		<!-- FIX 0.54beta (z Kodi 1.0.9): optional IMDb GraphQL lookup as
-		     last-resort fallback for recordings the keyword fallback would
-		     route to "Iné" / "mv_ine". Opt-in only; no outbound HTTP unless
-		     this toggle is ON. -->
+		<!-- Optional IMDb GraphQL lookup as the last-resort fallback for recordings
+		     the keyword fallback would route to "Other". Opt-in only; no outbound
+		     HTTP unless this toggle is ON. -->
 		<setting label="Look up unknown titles on IMDb (background, opt-in)"
 				 id="online_metadata_lookup" type="bool" default="false"/>
 	</category>

@@ -1,16 +1,16 @@
 # -*- coding: utf-8 -*-
 """
-TvheadendContentProvider – hlavný provider pre ArchivCZSK.
+TvheadendContentProvider - main provider for ArchivCZSK.
 
-Kompatibilita: Python 2.7 + Python 3.x
-Primárne testované na OpenATV / Python 3.
+Compatibility: Python 2.7 + Python 3.x
+Primarily tested on OpenATV / Python 3.
 
-Implementuje:
-  - login() metódu (nie login v root/konstruktore)
+Implements:
+    - the login() method (not a login in root/the constructor)
   - login_settings_names / login_optional_settings_names
-  - _maybe_cleanup_poster_cache() volaná len z login() (nie z __init__)
-  - export bouquet/EPG cez BouquetXmlEpgGenerator s TTL stampom
-  - Python 2 kompatibilný fallback s užívateľsky zrozumiteľnou chybou
+    - _maybe_cleanup_poster_cache() called only from login() (not from __init__)
+    - bouquet/EPG export via BouquetXmlEpgGenerator with a TTL stamp
+    - a Python 2 compatible fallback with a user friendly error
 """
 
 from __future__ import absolute_import, unicode_literals, print_function
@@ -18,13 +18,10 @@ from __future__ import absolute_import, unicode_literals, print_function
 
 from tools_archivczsk.contentprovider.provider import CommonContentProvider
 
-# FIX 0.57.0 (skyjet PR #22 review): _I je vždy dostupné v
-# tools_archivczsk.string_utils (guaranteed dependency).
+# _I is always available in tools_archivczsk.string_utils (guaranteed dependency).
 
-# FIX 0.57.0 (skyjet PR #22 review): tools.archivczsk je explicit dependency
-# v addon.xml (version 3.4+) — strip_accents je vždy dostupný, žiadny fallback
-# netreba. Predtým bola tu duplicitná implementácia cez unicodedata.normalize
-# pre prípad chýbajúceho framework helpera, čo nikdy nemôže nastať.
+# tools.archivczsk is an explicit dependency in addon.xml - strip_accents is
+# always available, no fallback needed.
 
 from .tvheadend import Tvheadend
 from .diagnostics import DiagnosticsMixin
@@ -38,49 +35,44 @@ try:
 except Exception:
 	TvheadendBouquetXmlEpgGenerator = None
 
-# FIX 0.57.0 (skyjet PR #22 review #10/#11): M3U fíčúra extrahovaná
-# do samostatného doplnku plugin.video.e2m3u2bouquet.
+# The M3U feature lives in the separate addon plugin.video.e2m3u2bouquet.
 
 
 # --------------------------------------------------------------------------
-# Konštanty
+# Constants
 # --------------------------------------------------------------------------
-# FIX 0.48j: stamp súbory sa ukladajú do persistent data dir-u namiesto /tmp,
-# aby prežili reboot E2 (predtým sa všetky TTL gates pri reboot-e zresetli).
-# Cache picons ostáva v /tmp lebo je regenerovateľná a tmpfs je rýchle.
+# stamp files are stored in the persistent data dir instead of /tmp, so they
+# survive an E2 reboot (otherwise all TTL gates reset on reboot).
+# The picon cache stays in /tmp because it can be regenerated and tmpfs is fast.
 
 from ._watched_history import _load_watched_history
 from ._common import _get_dvr_finished_cached
 
 
 from .classifier import (
-	# Kategórie
+	# categories
 	_CAT_LABELS_ORDER,
-	# Display labels pre sub-kategórie (Filmy podžánre)
-	# Sub-cat registry pre generic dispatch (Šport, Spravodajstvo, Šou, Detské, ...)
-	# Regex patterns (používané v provider menu rendering pre series detection)
-	# Helpers
-	# Klasifikačné funkcie
+	# display labels of the subcategories (movie subgenres)
+	# subcategory registry for the generic dispatch (Sport, News, Shows, Kids, ...)
+	# regex patterns (used in the provider menu rendering for series detection)
+	# helpers
+	# classification functions
 	_get_classified_dvr,
 )
 
 class TvheadendContentProvider(DiagnosticsMixin, LiveMixin, ActionsMixin, DvrMixin, ConnectionMixin, CommonContentProvider):
 
-	# Disneyplus-style: nepoužívame login_settings_names (blokuje root()
-	# pri prázdnych values). Namiesto toho v login() ručne kontrolujeme
-	# required settings a voláme show_info() ako disneyplus.
+	# Disneyplus-style: login_settings_names isn't used (it blocks root() with
+	# empty values). Instead login() checks the required settings manually and
+	# calls show_info() like disneyplus.
 	#
-	# login_optional_settings_names = framework zavolá login_data_changed()
-	# keď user zmení niektoré z týchto settings (re-login auto trigger).
+	# login_optional_settings_names = the framework calls login_data_changed()
+	# when the user changes one of these settings (re-login auto trigger).
 	login_settings_names = tuple()
 	login_optional_settings_names = (
-		# FIX 1.0.0 (audit): 'use_ticket_url' odstránený — setting bol
-		# v settings.xml aj tu, ale žiadny kód ho nikdy nečítal (grep cez
-		# celý doplnok aj framework: nula výskytov). Užívateľ prepínal
-		# prepínač, ktorý nič nerobil. Odstránený aj zo settings.xml.
-		# 'connection_mode' a 'htsp_port' naopak pribudli — ich zmena musí
-		# vyvolať re-login, inak sa prepnutie HTTP/HTSP prejaví až po
-		# reštarte GUI.
+		# 'connection_mode' and 'htsp_port' are here because their change must
+		# trigger a re-login, otherwise switching HTTP/HTSP would take effect only
+		# after a GUI restart.
 		'host', 'port', 'use_https',
 		'username', 'password',
 		'http_auth_mode',
@@ -92,15 +84,15 @@ class TvheadendContentProvider(DiagnosticsMixin, LiveMixin, ActionsMixin, DvrMix
 		CommonContentProvider.__init__(self, *args, **kwargs)
 		self.tvh = Tvheadend(self)
 		self._bouquet_gen = None
-		# FIX 0.70.2 (Juraj): flag pre vynútenú EPG injekciu raz za beh
-		# pluginu. Po reštarte GUI / Enigma2 sa provider re-inicializuje,
-		# takže flag sa resetuje na False → štartová injekcia zbehne znova.
-		# Tým je splnené "EPG injekcia vždy po reštarte GUI/E2".
+		# flag for a forced EPG injection once per plugin run. After a GUI /
+		# Enigma2 restart the provider is re-initialised, so the flag resets to
+		# False -> the start injection runs again. That fulfils "EPG injection
+		# always after a GUI/E2 restart".
 		self._epg_injected_this_boot = False
-		# FIX 0.57.0: zaregistrovať log callbacky v sub-moduloch aby ich
-		# diagnostiky šli do archivCZSK.log. Python logging.getLogger v
-		# plugine NEJDE do archivCZSK.log — framework zachytí len
-		# cp.log_info() / cp.log_debug() calls.
+		# register log callbacks in the sub-modules so their diagnostics go to
+		# archivCZSK.log. Python logging.getLogger in the plugin does NOT get to
+		# archivCZSK.log - the framework captures only cp.log_info() /
+		# cp.log_debug() calls.
 		try:
 			from . import imdb_lookup as _imdb_mod
 			if hasattr(_imdb_mod, 'set_log_callback'):
@@ -117,16 +109,14 @@ class TvheadendContentProvider(DiagnosticsMixin, LiveMixin, ActionsMixin, DvrMix
 			pass
 
 	# ------------------------------------------------------------------
-	# login() – volá sa automaticky pri štarte aj po zmene nastavení
+	# login() - called automatically on start and after a settings change
 	# ------------------------------------------------------------------
 
 	def log_info(self, msg):
-		"""Stisi frameworkovy per-channel EPG export spam ('Exporting EPG
-		for channel: ...') presunom na DEBUG. Tento string loguje
-		EnigmaEpgGenerator cez cp.log_info pre KAZDY kanal pri exporte EPG
-		(stovky riadkov). Ostatne log_info spravy prejdu bez zmeny.
-		(FIX 0.90.0 — tichsi log.)
-		"""
+		"""Silences the framework per-channel EPG export spam ('Exporting EPG
+		for channel: ...') by moving it to DEBUG. EnigmaEpgGenerator logs this
+		string via cp.log_info for EVERY channel on the EPG export (hundreds of
+		lines). Other log_info messages pass unchanged."""
 		try:
 			if msg.startswith('Exporting EPG for channel:'):
 				return self.log_debug(msg)
@@ -140,36 +130,42 @@ class TvheadendContentProvider(DiagnosticsMixin, LiveMixin, ActionsMixin, DvrMix
 			'extra-headers': {}
 		}
 
+	def _dvb_player_selected(self):
+		"""True when "DVB (OE>=2.5)" is selected as the userbouquet player (3, legacy 4) -
+		live channels started from the addon menu then use the native DVB player too."""
+		try:
+			return str(self.get_setting('player_name')).strip() in ('3', '4')
+		except Exception:
+			return False
+
 	# ------------------------------------------------------------------
-	# root() – hlavná ponuka
+	# root() - main menu
 	# ------------------------------------------------------------------
 
 	def root(self):
-		"""Root menu - kontextové:
-		- Nič nakonfigurované       → framework auto-zobrazí info dialog
-		                              (login_settings_names check) — root()
-		                              sa vôbec nezavolá
-		- TVH dočasne nedostupný    → krátka chybová hláška + Retry položka
-		                              (FIX 0.48h)
-		- TVH login OK              → Live TV + Archive + Settings
+		"""Root menu - contextual:
+		- nothing configured        -> the framework shows the info dialog itself
+		                               (login_settings_names check) - root() isn't
+		                               called at all
+		- TVH temporarily unreachable -> a short error message + Retry item
+		- TVH login OK              -> Live TV + Archive + Settings
 		"""
 		tvh_ok = self._check_tvh_silent()
 		_, tvh_reason, tvh_err = self.get_tvh_state()
 
-		# FIX 0.48h: rozlíšenie stavov.
-		# - not_configured (reason): framework rieši cez login_settings_names
-		# - unreachable (reason): krátka info hláška + Retry položka
+		# distinguish the states:
+		# - not_configured (reason): handled by the framework via login_settings_names
+		# - unreachable (reason): a short info message + Retry item
 		#   + Settings folder
 		if not tvh_ok:
 			if tvh_reason == 'unreachable':
-				# TVH credentials sú vyplnené ale check_login zlyhal.
-				# FIX 0.48i: namiesto modálneho dialógu (ktorý blokoval GUI
-				# 3s) pridáme informačné položky priamo do menu — užívateľ
-				# uvidí podstatu chyby (multi-line) a vie hneď tlačiť retry.
-				# FIX 0.50beta: + user-friendly hint pre typické chyby
-				# FIX 0.50beta (iter 3): ak hint matchol, NEUKAZUJ raw error
-				# detail — duplicita ktorá mätie užívateľa. Raw error je
-				# dostupný cez Settings → "Otestovať TVH login / spojenie".
+				# the TVH credentials are filled but check_login failed. Instead of a
+				# modal dialog (which blocked the GUI for 3s) informative items are added
+				# directly to the menu - the user sees the core of the error (multi-line)
+				# and can press retry right away, with a user friendly hint for typical
+				# errors. When a hint matched, the raw error detail is NOT shown (a
+				# confusing duplicate); the raw error is available via Settings ->
+				# "Test TVH login / connection".
 				self.add_dir(self._("⟳ Retry TVH connection"),
 				             cmd=self.action_retry_tvh_root,
 				             info_labels={'title': self._("Retry")})
@@ -183,32 +179,27 @@ class TvheadendContentProvider(DiagnosticsMixin, LiveMixin, ActionsMixin, DvrMix
 					             cmd=self.settings_menu,
 					             info_labels={'title': self._("Open settings")})
 				else:
-					# Žiadny hint nematchol → ukáž raw multi-line error
+					# no hint matched -> show the raw multi-line error
 					self._render_tvh_error_lines(tvh_err)
 				self.add_dir(self._("Settings"),
 				             cmd=self.settings_menu,
 				             info_labels={'title': self._("Settings")})
 				return
 
-			# not_configured (chýbajúce host/user/pass) → framework už zobrazil
-			# auto-info dialog cez login_settings_names check, kým sa táto
-			# vetva dosiahne. Tu len return — root() ostane prázdny.
+			# not_configured (missing host/user/pass) -> the framework already showed
+			# the auto-info dialog via the login_settings_names check before this
+			# branch is reached. Just return here - root() stays empty.
 			return
 
 		if tvh_ok:
-			# FIX 0.52beta (iter 5): vrátený framework default `add_search_dir()`.
-			# Predchádzajúci 1-click priamy-keyboard cez action_dvr_search()
-			# síce eliminoval medzistránku, ale stratil **história hľadaní**.
-			# Framework search_list ukáže:
-			#   [Nové hľadanie - lupa]      ← 1 click → keyboard popup
-			#   Markíza                     ← predošlé hľadanie, 1 click → priamy search
-			#   Doktor Martin               ← bez znovuzadávania
-			#   Na noze
+			# the framework default `add_search_dir()` keeps the search history:
+			#   [New search - magnifier]   <- 1 click -> keyboard popup
+			#   <previous search>          <- 1 click -> direct search
 			#   ...
-			# Default 10 history entries (config 'keep-searches'). Framework
-			# spravuje add/remove/edit predošlých — žiadny vlastný kód netreba.
-			# Trade-off: 2-click na nový search (lupa → "Nové hľadanie" →
-			# keyboard). Pre opakované hľadania (typický use-case) 1-click.
+			# Default 10 history entries (config 'keep-searches'). The framework manages
+			# add/remove/edit of the previous ones - no own code needed.
+			# Trade-off: 2 clicks for a new search (magnifier -> "New search" ->
+			# keyboard). Repeated searches (the typical use case) take 1 click.
 			try:
 				dvr_entries_count = len(_get_dvr_finished_cached(self.tvh) or [])
 				if dvr_entries_count > 0:
@@ -227,10 +218,10 @@ class TvheadendContentProvider(DiagnosticsMixin, LiveMixin, ActionsMixin, DvrMix
 			             cmd=self.archive_channels,
 			             info_labels={'title': self._("Archive")})
 
-			# FIX 0.49 / 0.49b: Top-level kategórie (Filmy/Seriály/Šport/...)
-			# Položka sa pridá len ak je v kategórii aspoň 1 záznam.
-			# HTSP: DVR z prefetch cache; ak ešte nedobehol, kategórie
-			# pribudnú pri ďalšom otvorení (po dokončení prefetchu / TTL).
+			# top-level categories (Movies/Series/Sport/...)
+			# An item is added only when the category has at least 1 record.
+			# HTSP: DVR from the prefetch cache; when it hasn't finished yet, the
+			# categories appear on the next opening (after the prefetch / TTL).
 			try:
 				dvr_for_cats = _get_dvr_finished_cached(self.tvh)
 				_, _, _counts, _, _ = _get_classified_dvr(dvr_for_cats)
@@ -249,11 +240,11 @@ class TvheadendContentProvider(DiagnosticsMixin, LiveMixin, ActionsMixin, DvrMix
 				except Exception:
 					pass
 
-			# FIX 0.52beta: "Posledné sledované" — shortcut k naposledy
-			# otvoreným DVR nahrávkam (max 50). Sleduje sa cez play_dvr()
-			# hook. Položka sa zobrazí len ak history má aspoň 1 entry.
-			# Umiestnenie: za žánrové kategórie a pred Nastavenia
-			# (logické miesto pre "rýchly skok do nedávno sledovaného").
+			# "Recently watched" - a shortcut to the recently opened DVR recordings
+			# (max 50). Tracked via the play_dvr() hook. The item is shown only when
+			# the history has at least 1 entry. Placement: after the genre categories
+			# and before Settings (the logical place for "quick jump to recently
+			# watched").
 			try:
 				_wh = _load_watched_history()
 				if _wh:
@@ -262,12 +253,8 @@ class TvheadendContentProvider(DiagnosticsMixin, LiveMixin, ActionsMixin, DvrMix
 					             info_labels={'title': self._("Recently watched")})
 			except Exception:
 				pass
-		# FIX 1.0.0 (audit): tu bola vetva `elif tvh_reason == 'unreachable'`
-		# s druhou kópiou retry/hint položiek. Bola nedosiahnuteľná — stav
-		# `not tvh_ok` sa rieši a `return`-uje už v bloku vyššie, takže sem
-		# sa program dostane iba s tvh_ok=True. Odstránené.
 
-		# Settings folder vždy prístupný (užívateľ ho potrebuje aj keď TVH zlyhal).
+		# Settings folder always accessible (the user needs it even when TVH failed).
 		self.add_dir(self._("Settings"),
 		             cmd=self.settings_menu,
 		             info_labels={'title': self._("Settings")})

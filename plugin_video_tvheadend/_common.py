@@ -1,15 +1,12 @@
 # -*- coding: utf-8 -*-
 """
-Zdielane modul-level veci pre TvheadendContentProvider a jeho mixiny.
+Shared module-level things for TvheadendContentProvider and its mixins.
 
-Vyclenene z provider.py (refaktor 0.80.0, krok 2) — konstanty, process-wide
-stav (login cache, watchdog, fast-recovery, DVR cache, stampy) a male volne
-pomocne funkcie. provider.py aj jednotlive mixiny si odtialto importuju to,
-co potrebuju → ziadny cyklicky import a stav ostava skutocny singleton.
-
-Bez zmeny spravania — iba presun definicii.
-
-Kompatibilita: Python 2.7 + Python 3.x
+Constants, process-wide state (login cache, watchdog, fast-recovery, DVR cache,
+stamps) and small free helper functions. provider.py and the individual mixins
+import what they need from here -> no circular import and the state stays a real
+singleton.
+Compatibility: Python 2.7 + Python 3.x
 """
 
 from __future__ import absolute_import, unicode_literals, print_function
@@ -22,82 +19,77 @@ from tools_archivczsk.string_utils import strip_accents
 from ._paths import data_path
 
 
-# FIX 0.48: predtým ukazoval na /tmp/archivczsk_poster (cache iného doplnku);
-# plugin reálne píše svoje obrázky do /tmp/archivczsk_tvheadend_img, takže
-# cleanup roky nič nemazal a /tmp na boxoch s nonstop behom donekonečna rástol.
-# FIX 0.48j: cache obrázkov ostáva v /tmp (regenerovateľné dáta).
+# the plugin writes its images to /tmp/archivczsk_tvheadend_img (pointing at
+# another addon's cache meant the cleanup never deleted anything and /tmp kept
+# growing on boxes running nonstop). The image cache stays in /tmp
+# (regenerable data).
 _POSTER_CACHE_DIR   = "/tmp/archivczsk_tvheadend_img"
 _POSTER_CLEAN_STAMP = data_path("tvh_poster_clean.stamp")
 _POSTER_TTL_DAYS    = 7
 
-# Export bouquet/EPG sa nespúšťa pri každom silent login-e (napr. z HTTP handlera)
+# the bouquet/EPG export isn't started on every silent login (e.g. from the HTTP handler)
 _EXPORT_TRIGGER_STAMP   = data_path("tvh_exports_trigger.stamp")
 _EXPORT_TRIGGER_TTL_SEC = 1800  # 30 min
 
-# DVR entries cache – používame tools_archivczsk ExpiringLRUCache.
-# FIX 0.57.0 (skyjet PR #22 review): tools.archivczsk je guaranteed dependency
-# (addon.xml require version 3.4+), žiadny fallback netreba.
+# DVR entries cache - uses tools_archivczsk ExpiringLRUCache.
+# tools.archivczsk is a guaranteed dependency (addon.xml), no fallback needed.
 from tools_archivczsk.cache import ExpiringLRUCache as _ExpiringLRUCache
 _DVR_CACHE = _ExpiringLRUCache(1, default_timeout=600)
 
-# Bouquet auto-refresh stamp
+# bouquet auto-refresh stamp
 _BOUQUET_REFRESH_STAMP = data_path("tvh_bouquet_refresh.stamp")
 
-# FIX 0.58.2: `_EPG_INJECT_STAMP` constant odstránený — framework
-# trigger-uje EPG inject automaticky cez bgservice loop.
+# no EPG inject stamp - the framework triggers the EPG inject automatically
+# via the bgservice loop.
 
 
 
 
-# FIX 0.48: TTL cache pre _check_tvh_silent() — zabraňuje N×/sec HTTP requestom
-# na /api/serverinfo počas navigácie v menu.
-# FIX 0.48h: asymetrické TTL — pozitívny check 30s (znižuje GUI lag),
-# negatívny len 5s (rýchla recovery po TVH transient failure). Predtým
-# spoločné 30s znamenalo že keď TVH zlyhal na 1 request, ďalších 30s
-# plugin tvrdil že je offline aj keď sa medzitým obnovil. To je presne
-# čo užívatelia zažili v logu — TVH bol späť za pár sekúnd, ale plugin
-# 30s ďalej hlásil "not configured".
-# 'reason' tracking: rozlíšenie 'not_configured' (chýbajú credentials)
-# vs 'unreachable' (sú vyplnené ale API call zlyhal) → root() ukáže
-# odlišnú chybovú hlášku.
+# TTL cache for _check_tvh_silent() - prevents N requests/sec to /api/serverinfo
+# while navigating the menu.
+# Asymmetric TTL - a positive check 30s (less GUI lag), a negative one only 5s
+# (fast recovery after a TVH transient failure). A common 30s meant that when
+# TVH failed on 1 request, the plugin claimed it was offline for 30 more
+# seconds even though it had recovered meanwhile.
+# 'reason' tracking: distinguishes 'not_configured' (missing credentials)
+# vs 'unreachable' (filled, but the API call failed) -> root() shows a
+# different error message.
 _TVH_LOGIN_CACHE_TTL_OK   = 30
 _TVH_LOGIN_CACHE_TTL_FAIL = 5
 _TVH_LOGIN_CACHE = {'ts': 0, 'ok': False, 'reason': None, 'last_error': ''}
 
-# FIX 0.48: globálny stav watchdog timera — drží referenciu, aby ho GC nezahodil
+# global watchdog timer state - holds the reference so the GC doesn't drop it
 _WATCHDOG_STATE = {'timer': None, 'last_state': None, 'started': False}
-_WATCHDOG_INTERVAL_MS = 5 * 60 * 1000  # 5 minút
+_WATCHDOG_INTERVAL_MS = 5 * 60 * 1000  # 5 minutes
 
-# FIX 0.48i: fast-recovery poll state. Keď _check_tvh_silent detekuje
-# zlyhanie, spustí sa background thread ktorý každých 10 sekúnd skúša
-# TVH check (max 30 pokusov = 5 minút). Keď TVH naskočí, cache sa
-# silently obnoví na ok=True — ďalšia užívateľská navigácia uvidí
-# fungujúci plugin bez ručného retry.
-# FIX 0.50beta: pridaný _FAST_RECOVERY_LOCK na ochranu pred race
-# condition keď 2+ threads (napr. watchdog tick + user navigation)
-# zavolajú _maybe_start_fast_recovery_poll súčasne — predtým mohli
-# obaja prejsť `if not running` checkom a spustiť 2 paralelné poll
-# loops. V praxi vzácne (5min watchdog vs user interakcia), ale
-# stand-alone test scenárov to vyrobí.
+# fast-recovery poll state. When _check_tvh_silent detects a failure, a
+# background thread starts that tries the TVH check every 10 seconds (max 30
+# attempts = 5 minutes). When TVH comes up, the cache silently switches back
+# to ok=True - the next user navigation sees a working plugin without a manual
+# retry.
+# _FAST_RECOVERY_LOCK protects against a race condition when 2+ threads (e.g. a
+# watchdog tick + user navigation) call _maybe_start_fast_recovery_poll at once -
+# otherwise both could pass the `if not running` check and start 2 parallel
+# poll loops.
 import threading as _threading_for_state
 _FAST_RECOVERY_STATE = {'running': False, 'thread': None}
 _FAST_RECOVERY_LOCK = _threading_for_state.Lock()
 _FAST_RECOVERY_INTERVAL_SEC = 10
-_FAST_RECOVERY_MAX_ATTEMPTS = 30   # 30 × 10s = 5 minút
+_FAST_RECOVERY_MAX_ATTEMPTS = 30   # 30 x 10s = 5 minutes
 
 
 # --------------------------------------------------------------------------
-# Pomocné funkcie
+# Helper functions
 # --------------------------------------------------------------------------
 
 def _maybe_cleanup_poster_cache():
-	"""Čistí starý poster cache – max raz za _POSTER_TTL_DAYS dní.
+	"""Cleans the old poster cache - at most once per _POSTER_TTL_DAYS days.
 
-	FIX 0.48: prísnejšia logika
-	  - maže LEN súbory s prefixom 'imagecache_' (plugin-ove ikony),
-	    nie iné súbory ktoré tam môžu byť (.stamp, .lock atď.)
-	  - vynechá súbory čerstvejšie ako TTL (predtým mazalo všetko)
-	  - vynechá '.tmp' rozpracované downloads, aby sa nepokazil prebiehajúci picon worker
+	Rules:
+	    - deletes ONLY files with the 'imagecache_' prefix (the plugin's icons),
+	        not other files that may be there (.stamp, .lock etc.)
+	    - skips files fresher than the TTL
+	    - skips '.tmp' downloads in progress, so a running picon worker isn't broken
 	"""
 	try:
 		if not os.path.isdir(_POSTER_CACHE_DIR):
@@ -113,11 +105,11 @@ def _maybe_cleanup_poster_cache():
 			return
 		removed = 0
 		for fn in os.listdir(_POSTER_CACHE_DIR):
-			# Bezpečnostné filtre: maž len skutočne svoje cached ikony
+			# safety filters: delete only our own cached icons
 			if not fn.startswith('imagecache_'):
 				continue
 			if fn.endswith('.tmp'):
-				continue  # rozpracovaný download
+				continue  # download in progress
 			fp = os.path.join(_POSTER_CACHE_DIR, fn)
 			try:
 				if os.path.isfile(fp) and (now - int(os.path.getmtime(fp))) >= ttl:
@@ -130,19 +122,16 @@ def _maybe_cleanup_poster_cache():
 				f.write(str(now))
 		except Exception:
 			pass
-		# Pôvodne tu bol log call cez `self.log_info(...)`, ale táto funkcia
-		# je module-level (nie metóda triedy), takže `self` neexistovalo a
-		# riadok vždy hodil NameError zachytený try/except — log sa nikdy
-		# nezapísal. Cleanup beží správne, len bez log oznámenia.
+		# no log call here - this is a module-level function without self.
 	except Exception:
 		pass
 
 
 def _get_dvr_finished_cached(tvh):
-	"""Vráti DVR nahrávky. Cachuje len NEPRÁZDNY výsledok (TTL podľa
-	_DVR_CACHE = 10 min). Po vypršaní sa pri ďalšom otvorení natiahne
-	čerstvý DVR vrátane nových nahrávok. Prázdny výsledok sa necachuje
-	(nech sa skúsi znova kým prefetch dobehne)."""
+	"""Returns the DVR recordings. Caches only a NON-EMPTY result (TTL by
+	_DVR_CACHE = 10 min). After expiry the next opening loads a fresh DVR
+	including new recordings. An empty result isn't cached (so it is retried
+	until the prefetch finishes)."""
 	try:
 		if _DVR_CACHE is not None:
 			cached = _DVR_CACHE.get('dvr')
@@ -163,43 +152,39 @@ def _get_dvr_finished_cached(tvh):
 
 
 # ============================================================================
-# FIX 0.49 (+revízia 0.49b): DVR klasifikácia s podžánrami a viacúrovňovou
-# heuristikou.
+# DVR classification with subgenres and a multi-level heuristic.
 # ============================================================================
-# Cieľ: namiesto vŕtania sa cez kanál → dátum → záznam ponúknuť žánrovú
-# navigáciu. Klasifikácia sa robí na klientovi z polí ktoré TVH posiela
-# v DVR entries.
+# Goal: instead of drilling through channel -> date -> recording offer genre
+# navigation. The classification is done on the client from the fields TVH
+# sends in the DVR entries.
 #
-# Aplikované signály (v poradí priority):
-#   1) Channel-based hint   — názov kanála (CT :D = deti, Sport = šport, ...)
-#                              prevažuje nad content_type lebo kanálové
-#                              značky sú spoľahlivejšie ako EIT meta.
-#   2) Series detection     — "X/Y" v subtitle (25/31), "(N)" sufix v title
-#                              kde N nie je rok (Otec Brown IV (1)), alebo
-#                              keyword "seriál"/"díl"/"epizoda" v popise.
-#   3) Content_type fixed   — DVB EIT main category (top nibble genre byte):
-#                              ct=2→News, ct=4→Sport, ct=5→Deti, atď.
-#   4) Keyword fallback     — pre ct=0/11 (undefined) prejde popis + title
-#                              cez Czech/Slovak žánrové keywords.
+# Applied signals (in order of priority):
+#   1) channel-based hint   - channel name (kids channel = kids, sport = sport, ...)
+#                              prevails over content_type because channel
+#                              brands are more reliable than EIT meta.
+#   2) series detection     - "X/Y" in the subtitle (25/31), "(N)" suffix in
+#                              the title where N isn't a year, or the keyword
+#                              "series"/"episode" in the description.
+#   3) content_type fixed   - DVB EIT main category (top nibble of the genre byte):
+#                              ct=2->News, ct=4->Sport, ct=5->Kids, etc.
+#   4) keyword fallback     - for ct=0/11 (undefined) the description + title go
+#                              through Czech/Slovak genre keywords.
 #
-# Sub-žánre (len pre Filmy + Seriály):
-#   - DVB genre low nibble (keď je dostupný) — primary signal
-#   - Keyword scan v description + title       — secondary signal
-#   - 'Iné' ak žiadny nezmatchol               — fallback
+# Subgenres (only for Movies + Series):
+#   - DVB genre low nibble (when available) - primary signal
+#   - keyword scan in description + title     - secondary signal
+#   - 'Other' when nothing matched             - fallback
 #
-# Cache: rovnaké 60s TTL ako DVR cache.
+# Cache: the same 60s TTL as the DVR cache.
 
-# FIX 0.57.0 (skyjet PR #22 review #4): celá klasifikačná logika
-# (~1390 LoC: kategórie, sub-kategórie, regex patterns, channel hints,
-# keyword fallback, IMDb integration) presunutá do samostatného modulu
-# classifier.py. Provider.py teraz importuje public API namiesto in-line
-# definícií.
+# The whole classification logic (categories, subcategories, regex patterns,
+# channel hints, keyword fallback, IMDb integration) lives in classifier.py;
+# the provider imports its public API.
 
 
 
 def _norm_name(s):
-	# FIX 0.57.0 (skyjet PR #22 review #13): používa tools_archivczsk
-	# `strip_accents` priamo, namiesto custom fallback wrapper-u.
+	# uses tools_archivczsk `strip_accents` directly.
 	if not s:
 		return ''
 	return strip_accents(s).lower()

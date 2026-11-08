@@ -1,19 +1,18 @@
 # -*- coding: utf-8 -*-
 #
-# Katalóg PlayLive.net (platforma Streamonline).
+# PlayLive.net catalogue (Streamonline platform).
 #
-# Celá ponuka je verejná a leží v jedinom súbore na CDN:
+# The whole offer is public and lives in a single file on the CDN:
 #   https://cdn.streamonline.pro/playlive-net/offer.json
-# Obsahuje dve polia:
-#   contents - popisné dáta (názvy, popisy, plagáty, upútavky) podľa contentId
-#   products - predávané položky (PPV eventy, VOD), každá odkazuje na contentId
-#              a nesie varianty (basic/premium) s cenami a časom eventu
+# It has two arrays:
+#   contents - descriptive data (titles, descriptions, posters, trailers) by contentId
+#   products - sold items (PPV events, VOD), each referencing a contentId
+#              and carrying variants (basic/premium) with prices and the event time
 #
-# Prihlásenie na čítanie katalógu nie je potrebné. Pre prehrávanie platených
-# prenosov je potrebné prihlásenie
-# cez kód (Smart TV device flow, connectDevice). Upútavky sú bez prihlásenia.
+# No sign-in is needed to read the catalogue. Playing paid broadcasts requires sign-in
+# by code (Smart TV device flow, connectDevice). Trailers are available without signing in.
 #
-# Kód je písaný tak, aby bežal na Pythone 2 aj 3 (staršie Enigma2 image).
+# The code is written to run on Python 2 and 3 (older Enigma2 images).
 
 import sys
 import base64
@@ -29,10 +28,10 @@ API_BASE = "https://api.playlive.net"
 REFERER = "https://playlive.net/"
 ORIGIN = "https://playlive.net"
 CACHE_SECONDS = 600
-LIVE_NO_END_SECONDS = 6 * 3600  # predpokladaná dĺžka eventu, keď offer neuvádza koniec
+LIVE_NO_END_SECONDS = 6 * 3600  # assumed event length when the offer gives no end time
 
-# Kľúče na podpis požiadaviek - sú zapečené v ich webovom skripte. Podpis je obyčajná
-# kontrola, že požiadavka prišla od ich klienta; s prihlásením nesúvisí.
+# Request signing keys - baked into their web script. The signature is only a check that
+# the request came from their client; it has nothing to do with the sign-in.
 SIGN_KEYS = [
 	"1058b45d-53a9-4e25-a47a-132fd046b6d4",
 	"a897eced-b8f9-459f-851c-fae95c96632a",
@@ -50,7 +49,7 @@ SIGN_KEYS = [
 # ##################################################################################################################
 
 def error_text(e):
-	"""Text výnimky bezpečne pre Python 2 aj 3 (py2 str() padá na diakritike)."""
+	"""Exception text safe for Python 2 and 3 (py2 str() fails on non-ASCII)."""
 	msg = None
 	try:
 		if getattr(e, 'args', None):
@@ -63,7 +62,7 @@ def error_text(e):
 
 	if sys.version_info[0] == 2:
 		try:
-			return unicode(msg)  # noqa: F821 - existuje len na py2
+			return unicode(msg)  # noqa: F821 - exists only on py2
 		except Exception:
 			return ''
 
@@ -74,12 +73,12 @@ def error_text(e):
 
 
 def norm_text(text):
-	"""Malé písmená bez diakritiky - pre vyhľadávanie. Funguje na py2 aj py3."""
+	"""Lower case without diacritics - for searching. Works on py2 and py3."""
 	if not text:
 		return ''
 
 	if sys.version_info[0] == 2:
-		string_type = unicode  # noqa: F821 - existuje len na py2
+		string_type = unicode  # noqa: F821 - exists only on py2
 	else:
 		string_type = str
 
@@ -103,7 +102,7 @@ def norm_text(text):
 
 
 def lang_value(node):
-	"""Hodnoty v offer.json sú slovníky podľa jazyka ({'pl': ..., 'en': ...})."""
+	"""Values in offer.json are dicts by language ({'pl': ..., 'en': ...})."""
 	if isinstance(node, dict):
 		for l in LANGS:
 			if node.get(l):
@@ -166,9 +165,6 @@ class PlayLiveApi(object):
 
 		return {
 			'id': str(product.get('id')),
-			'route': product.get('route'),
-			'client_id': product.get('clientId'),
-			'content_id': str(product.get('contentId')),
 			'types': product.get('type') or [],
 			'live': 'live' in (product.get('type') or []),
 			'title': title,
@@ -182,7 +178,6 @@ class PlayLiveApi(object):
 			'end': end,
 			'created': product.get('created') or 0,
 			'prices': self._prices(product),
-			'variants': [lang_value((v.get('meta') or {}).get('shortDesc')) for v in (product.get('variants') or [])],
 		}
 
 	# ##################################################################################################################
@@ -202,8 +197,8 @@ class PlayLiveApi(object):
 			elif node:
 				ret.append(node)
 
-		# len priamo prehrateľné manifesty / súbory
-		# (na py2 prídu z json-u unicode reťazce, preto nie isinstance(t, str))
+		# only directly playable manifests / files
+		# (on py2 the json gives unicode strings, hence not isinstance(t, str))
 		out = []
 		for t in ret:
 			try:
@@ -238,7 +233,7 @@ class PlayLiveApi(object):
 
 	@staticmethod
 	def _prices(product):
-		"""Vráti zoznam (názov variantu, cena ako text) z aktuálne platnej cenovej politiky."""
+		"""Returns a list of (variant name, price as text) from the currently valid price policy."""
 		now = int(time() * 1000)
 		ret = []
 
@@ -280,12 +275,12 @@ class PlayLiveApi(object):
 	# ##################################################################################################################
 
 	def get_items(self, kind=None):
-		"""kind: 'now' | 'upcoming' | 'live_archive' | 'vod' | None (všetko)"""
+		"""kind: 'now' | 'upcoming' | 'live_archive' | 'vod' | None (everything)"""
 		items = self.load_offer()
 		now = int(time())
 
 		if kind == 'now':
-			# event bez času konca berieme ako bežiaci max. LIVE_NO_END_SECONDS od začiatku
+			# an event without an end time counts as running for at most LIVE_NO_END_SECONDS from its start
 			ret = [i for i in items if i['start'] and i['start'] - 1800 <= now and
 			       (i['end'] or i['start'] + LIVE_NO_END_SECONDS) >= now]
 			ret.sort(key=lambda i: i['start'])
@@ -320,21 +315,21 @@ class PlayLiveApi(object):
 		return ret
 
 	# ##################################################################################################################
-	# Prihlásenie a účet
+	# Sign-in and account
 	# ##################################################################################################################
-	# Prihlásenie cez kód (Smart TV device flow) - BEZ captchy.
+	# Sign-in by code (Smart TV device flow) - WITHOUT captcha.
 	#
-	# Rovnaký postup aký používa Android TV appka:
-	#   1. Používateľ sa prihlási na playlive.net a na /logcode klikne "Generate code"
-	#      -> dostane 6-miestny kód (platný ~5 min). Captchu tam vyrieši prehliadač ako človek.
-	#   2. Ten kód zadá do addonu.
-	#   3. Addon zavolá session/connectDevice {code, dt:"st"} -> server vráti session.
-	# Volanie je bez prihlásenia (sessid:false) a server nevyžaduje captcha token (_gcet).
+	# The same flow the Android TV app uses:
+	#   1. The user signs in on playlive.net and clicks "Generate code" on /logcode
+	#      -> gets a 6-digit code (valid ~5 min). The captcha is solved there by the browser as a human.
+	#   2. Enters the code into the addon.
+	#   3. The addon calls session/connectDevice {code, dt:"st"} -> the server returns a session.
+	# The call is made without a sign-in (sessid:false) and the server requires no captcha token (_gcet).
 	# ##################################################################################################################
 
 	@staticmethod
 	def _build_sessid(session):
-		"""Poskladá sessid z session objektu: id.token.pk(.dt) - rovnako ako ich klient."""
+		"""Builds the sessid from the session object: id.token.pk(.dt) - like their client."""
 		sid = '%s.%s.%s' % (session.get('id') or '', session.get('token') or '', session.get('pk') or '')
 		dt = session.get('dt')
 		if dt:
@@ -342,9 +337,9 @@ class PlayLiveApi(object):
 		return sid
 
 	def connect_device_with_code(self, code, dt='st'):
-		"""Prihlási zariadenie 6-miestnym kódom z playlive.net/logcode. Vráti sessid.
+		"""Signs the device in with the 6-digit code from playlive.net/logcode. Returns the sessid.
 
-		Vyhodí Exception('bad_code') ak kód neexistuje/vypršal, inak pôvodnú chybu.
+		Raises Exception('bad_code') when the code doesn't exist / expired, otherwise the original error.
 		"""
 		payload = self.sign({'code': str(code).strip(), 'dt': dt})
 
@@ -372,7 +367,7 @@ class PlayLiveApi(object):
 
 	@staticmethod
 	def _js_str(value):
-		# Object.values(...).join('|') v JS - null/undefined sú prázdny reťazec
+		# Object.values(...).join('|') in JS - null/undefined are an empty string
 		if value is None:
 			return ''
 		if value is True:
@@ -384,7 +379,7 @@ class PlayLiveApi(object):
 		return '%s' % (value,)
 
 	def sign(self, data):
-		"""Doplní do tela požiadavky ts, r a podpis t - rovnako ako ich web."""
+		"""Adds ts, r and the signature t to the request body - like their web client."""
 		keys = list(data.keys())
 		count = len(keys)
 		if count < 1:
@@ -403,10 +398,10 @@ class PlayLiveApi(object):
 
 	@staticmethod
 	def _raise_api_error(result, default='API error'):
-		"""PlayLive vracia chyby ako pole [{type, code, msg}] - poskladá z nich čitateľnú výnimku.
+		"""PlayLive returns errors as an array [{type, code, msg}] - builds a readable exception from them.
 
-		Výsledný text obsahuje typ a kód (napr. "E_SESSION/NOT_FOUND: Access denied!"),
-		aby volajúci vedel rozlíšiť vypršanú session od iných chýb.
+		The resulting text contains the type and code (e.g. "E_SESSION/NOT_FOUND: Access denied!"),
+		so the caller can tell an expired session from other errors.
 		"""
 		errors = result.get('error')
 		parts = []
@@ -436,12 +431,12 @@ class PlayLiveApi(object):
 		return result.get('data') or {}
 
 	def get_user(self, session_id):
-		"""Vráti údaje o účte vrátane zakúpených licencií."""
+		"""Returns the account data including the purchased licenses."""
 		data = self.call_api('/users/me', {'_sessid': session_id})
 		return data.get('user') or {}
 
 	def get_licenses(self, session_id):
-		"""Zakúpené položky: (product_id, názov, variant, platnosť do v sekundách)."""
+		"""Purchased items: (product_id, title, variant, valid until in seconds)."""
 		user = self.get_user(session_id)
 		ret = []
 
@@ -473,16 +468,16 @@ class PlayLiveApi(object):
 		return None
 
 	# ##################################################################################################################
-	# Stream - volanie /product/watch a dekódovanie odpovede
+	# Stream - calling /product/watch and decoding the response
 	# ##################################################################################################################
 
 	@staticmethod
 	def _decrypt_response(data_bytes, session_id, etas_header):
-		"""Dešifruje binárnu odpoveď z /product/watch.
+		"""Decrypts the binary response of /product/watch.
 
-		Šifrovanie: XOR s kľúčom (UUID časť session_id) + index + etas.
-		Po dešifrovaní: UTF-8 reťazec rozdelený '#', prvý a posledný segment
-		sú padding, stred je JSON.
+		Encryption: XOR with the key (UUID part of session_id) + index + etas.
+		After decryption: a UTF-8 string split by '#', the first and last segments
+		are padding, the middle is JSON.
 		"""
 		key = session_id.split('.')[0]
 		if sys.version_info[0] >= 3:
@@ -500,7 +495,7 @@ class PlayLiveApi(object):
 
 		decoded = result.decode('utf-8')
 		parts = decoded.split('#')
-		# prvý a posledný segment sú padding (časti session_id)
+		# the first and last segments are padding (parts of session_id)
 		if len(parts) >= 3:
 			parts.pop(0)
 			parts.pop(-1)
@@ -508,12 +503,11 @@ class PlayLiveApi(object):
 		return json_mod.loads(json_str)
 
 	def get_stream(self, session_id, product_id):
-		"""Zavolá /product/watch a vráti dáta o streame vrátane licenčných URL.
+		"""Calls /product/watch and returns the stream data including the license URL.
 
-		Vracia dict s kľúčmi:
-		  url        - MPD manifest URL
-		  license_url - license proxy URL (s lap parametrom)
-		  pr_license_url - PlayReady license proxy URL (voliteľné)
+		Returns a dict with keys:
+		  url         - MPD manifest URL
+		  license_url - license proxy URL (with the lap parameter)
 		"""
 		payload = {
 			'pid': str(product_id),
@@ -542,10 +536,10 @@ class PlayLiveApi(object):
 		etas = response.headers.get('etas')
 
 		if etas and 'octet-stream' in content_type:
-			# šifrovaná odpoveď
+			# encrypted response
 			data = self._decrypt_response(response.content, session_id, etas)
 		else:
-			# nešifrovaná (fallback)
+			# unencrypted (fallback)
 			data = response.json()
 
 		if data.get('error'):
@@ -562,16 +556,12 @@ class PlayLiveApi(object):
 		protection = source.get('protection') or {}
 		buy_drm = protection.get('buyDRM') or {}
 		wv = buy_drm.get('widevine') or {}
-		pr = buy_drm.get('playready') or {}
 		wmt = protection.get('wmtNagra') or {}
 
-		# MPD URL - prednostne z wmtNagra (obsahuje WMT token), fallback na source.url
+		# MPD URL - preferably from wmtNagra (contains the WMT token), fallback to source.url
 		mpd_url = wmt.get('wmtUrl') or source.get('url') or ''
 
-		result = {
+		return {
 			'url': mpd_url,
 			'license_url': wv.get('laProxyUrl') or '',
-			'pr_license_url': pr.get('laProxyUrl') or '',
 		}
-
-		return result

@@ -1,24 +1,23 @@
 # -*- coding: utf-8 -*-
 """
-_bouquet_picons.py — picony pre userbouquet (/usr/share/enigma2/picon).
+_bouquet_picons.py - picons for the userbouquet (/usr/share/enigma2/picon).
 
-FIX 1.0.2 (Juraj): vynate z _bouquet_dvb.py a prerobene:
+Design:
 
-  * JEDINA cesta stahovania piconov pre bouquet je _remap_picons_to_bouquet.
-    Framework BouquetGeneratorTemplate.download_picons (patchnuty v
-    bouquet.py) je no-op — predtym bezal paralelne s remapom, stahoval tie
-    iste subory druhykrat a robil vlastnu auth sondu.
-  * Respektuje nastavenie "Automatically download picons" (enable_picons).
-    Predtym remap stahoval vzdy, aj ked bolo vypnute.
-  * Index zdrojov (data_path('picon_sources.json')): picon meno -> URL ikony
-    v Tvheadende. Ked sa kanalu zmeni logo (iny imagecache ID), picon sa
-    stiahne znova aj ked subor uz existuje. Predtym "existuje = preskoc".
-  * _wipe_tvh_picons: zmaze VSETKY picony patriace tomuto doplnku podla
-    namespace v service ref (TID/ONID/NS su pre doplnok unikatne), nie len
-    tie z aktualneho bouquetu. Pouziva sa pri akcii "plny refresh" a
-    jednorazovo po zavedeni stabilnych SID (_bouquet_sids.py), ked mozu byt
-    picony na disku posunute voci kanalom.
-  * stahovanie bezi v 4 vlaknach (predtym sekvencne).
+    * the ONLY picon download path for the bouquet is _remap_picons_to_bouquet.
+        The framework BouquetGeneratorTemplate.download_picons (patched in
+        bouquet.py) is a no-op - otherwise it ran in parallel with the remap,
+        downloaded the same files a second time and did its own auth probe.
+    * respects the "Automatically download picons" setting (enable_picons).
+    * source index (data_path('picon_sources.json')): picon name -> icon URL in
+        Tvheadend. When a channel's logo changes (another imagecache ID), the picon
+        is downloaded again even if the file already exists.
+    * _wipe_tvh_picons: deletes ALL picons belonging to this addon by the
+        namespace in the service ref (TID/ONID/NS are unique for the addon), not only
+        those of the current bouquet. Used by the "full refresh" action and once
+        after stable SIDs were introduced (_bouquet_sids.py), when the picons on disk
+        may be shifted against the channels.
+    * downloads run in 4 threads.
 """
 from __future__ import absolute_import, unicode_literals
 
@@ -35,13 +34,13 @@ _PICON_WORKERS = 4
 
 
 class BouquetPiconsMixin(object):
-	"""Picon cast TvheadendBouquetXmlEpgGenerator. Zavisi na _log a get_setting
-	(BouquetCommonMixin), get_bouquet_channels/load_channel_list (hlavna
-	trieda), self._channels, self.cp.tvh a self.tid/onid/namespace (framework
-	BouquetXmlEpgGenerator.__init__) cez MRO."""
+	"""Picon part of TvheadendBouquetXmlEpgGenerator. Depends on _log and get_setting
+	(BouquetCommonMixin), get_bouquet_channels/load_channel_list (main class),
+	self._channels, self.cp.tvh and self.tid/onid/namespace (framework
+	BouquetXmlEpgGenerator.__init__) via MRO."""
 
 	# ------------------------------------------------------------------
-	# index zdrojov
+	# source index
 	# ------------------------------------------------------------------
 	def _picon_sources_path(self):
 		return data_path(_PICON_SOURCES_FILE)
@@ -71,11 +70,11 @@ class BouquetPiconsMixin(object):
 				pass
 
 	# ------------------------------------------------------------------
-	# mazanie
+	# deletion
 	# ------------------------------------------------------------------
 	def _tvh_picon_name_re(self):
-		"""Regex na picon subory tohto doplnku: <typ>_0_<stype>_<SID>_<TID>_<ONID>_<NS>_0_0_0.png
-		(typ moze byt 1 aj legacy 4097/5001/5002 z verzii pred normalizaciou)."""
+		"""Regex for this addon's picon files: <type>_0_<stype>_<SID>_<TID>_<ONID>_<NS>_0_0_0.png
+		(the type may be 1 or a legacy 4097/5001/5002 from versions before the normalisation)."""
 		try:
 			tail = '_%X_%X_%X_0_0_0' % (int(self.tid), int(self.onid), int(self.namespace))
 		except Exception:
@@ -83,9 +82,9 @@ class BouquetPiconsMixin(object):
 		return re.compile(r'^\d+_0_[0-9a-f]+_[0-9a-f]+' + re.escape(tail) + r'\.png$', re.I)
 
 	def _wipe_tvh_picons(self):
-		"""Zmaze vsetky picony patriace tomuto doplnku (podla TID/ONID/NS
-		v mene suboru) zo vsetkych picon adresarov + index zdrojov.
-		Picony inych doplnkov/satelitne ostavaju. Vrati pocet zmazanych."""
+		"""Deletes all picons belonging to this addon (by TID/ONID/NS in the file
+		name) from all picon directories + the source index. Picons of other
+		addons / satellite stay. Returns the number of deleted files."""
 		rx = self._tvh_picon_name_re()
 		if rx is None:
 			self._log("_wipe_tvh_picons: namespace unknown, nothing deleted")
@@ -118,20 +117,20 @@ class BouquetPiconsMixin(object):
 	# remap / download
 	# ------------------------------------------------------------------
 	def _remap_picons_to_bouquet(self):
-		"""Stiahne/ulozi picony pod menom ktore PRESNE zodpoveda service
-		ref v userbouquete.
+		"""Downloads/stores the picons under a name that EXACTLY matches the service
+		ref in the userbouquet.
 
-		Pre kazdy bouquet (TV + radio) paralelne prejdeme:
-		  - #SERVICE riadky zo suboru -> cielove picon mena (service type
-		    normalizovany na 1, tak ich hlada Enigma2)
-		  - get_bouquet_channels(ctype) -> icon_public_url kanalov
-		Obe su v identickom poradi (bouquet bol z get_bouquet_channels
-		vygenerovany), takze i-ty ne-separatorovy riadok zodpoveda i-temu
-		kanalu — aj pri multi-tag kategoriach, kde sa kanal opakuje.
+		For every bouquet (TV + radio) we walk in parallel:
+		    - #SERVICE lines of the file -> target picon names (service type
+		        normalised to 1, that is how Enigma2 looks for them)
+		    - get_bouquet_channels(ctype) -> icon_public_url of the channels
+		Both are in identical order (the bouquet was generated from
+		get_bouquet_channels), so the i-th non-separator line matches the i-th
+		channel - even with multi-tag categories, where a channel repeats.
 
-		Existujuci subor sa preskoci LEN ak index zdrojov hovori, ze bol
-		stiahnuty z tej istej ikony. Zmena loga v Tvheadende (iny imagecache
-		ID) alebo subor bez zaznamu v indexe = stiahnut znova.
+		An existing file is skipped ONLY when the source index says it was
+		downloaded from the same icon. A logo change in Tvheadend (another imagecache
+		ID) or a file without an index entry = download again.
 		"""
 		if not self.get_setting('enable_picons'):
 			self._log("_remap_picons_to_bouquet: enable_picons=off, skipping")
@@ -151,10 +150,10 @@ class BouquetPiconsMixin(object):
 			except Exception:
 				pass
 
-		# Len refy tohto doplnku (polia 5-10 = TID_ONID_NS_0_0_0). Pri
-		# vypnutom XML EPG framework pise pre kanaly najdene v lamedb REALNE
-		# satelitne refy — tie sa nesmu premapovat, inak by sa TVH logo
-		# zapisalo cez pravy satelitny picon uzivatela.
+		# only refs of this addon (fields 5-10 = TID_ONID_NS_0_0_0). With the XML
+		# EPG disabled the framework writes REAL satellite refs for channels found
+		# in lamedb - those must not be remapped, otherwise the TVH logo would
+		# overwrite the user's real satellite picon.
 		try:
 			own_tail = '_%X_%X_%X_0_0_0' % (int(self.tid), int(self.onid), int(self.namespace))
 		except Exception:
@@ -167,7 +166,7 @@ class BouquetPiconsMixin(object):
 				if k:
 					icon_by_key[k] = icon
 
-		# Paruj bouquet service refs s kanalmi pre TV aj radio.
+		# pair the bouquet service refs with the channels for TV and radio.
 		mapping = []  # (picon_name, icon_public_url)
 		base = "/etc/enigma2"
 		bouquet_files = [
@@ -181,7 +180,7 @@ class BouquetPiconsMixin(object):
 			if not os.path.isfile(path):
 				continue
 
-			# 1) service refs z bouquet suboru (ne-separatory, v poradi)
+			# 1) service refs from the bouquet file (non-separators, in order)
 			refs = []
 			try:
 				with open(path, 'r') as f:
@@ -198,13 +197,13 @@ class BouquetPiconsMixin(object):
 						ref10[0] = '1'
 						name = '_'.join(p.strip() for p in ref10)
 						if own_tail is not None and not name.upper().endswith(own_tail.upper()):
-							name = None   # cudzi (lamedb) ref — drz poziciu, nestahuj
+							name = None   # foreign (lamedb) ref - keep the position, don't download
 						refs.append(name)
 			except Exception as e:
 				self._log("_remap_picons_to_bouquet: read %s failed: %s" % (fn, e))
 				continue
 
-			# 2) icon_public_url z get_bouquet_channels (ne-separatory, v poradi)
+			# 2) icon_public_url from get_bouquet_channels (non-separators, in order)
 			icons = []
 			try:
 				for item in self.get_bouquet_channels(ctype):
@@ -215,7 +214,7 @@ class BouquetPiconsMixin(object):
 				self._log("_remap_picons_to_bouquet: get_bouquet_channels(%s) failed: %s" % (ctype, e))
 				continue
 
-			# 3) Paruj i-ty ref s i-tym icon (identicke poradie)
+			# 3) pair the i-th ref with the i-th icon (identical order)
 			if len(refs) != len(icons):
 				self._log("_remap_picons_to_bouquet: %s ref/icon mismatch (refs=%d, icons=%d)" % (fn, len(refs), len(icons)))
 			paired = 0
@@ -244,11 +243,11 @@ class BouquetPiconsMixin(object):
 		tvh = self.cp.tvh
 
 		def http_url_fn(icon):
-			# URL BEZ inline credentials — auth ide cez session (nizsie),
-			# rovnako ako vsetky ostatne requesty doplnku (respektuje
-			# http_auth_mode basic/digest/none aj SHA-256 digest). Inline
-			# user:heslo v URL requests ignoruje a percent-encoding hesla
-			# by rozbil digest.
+			# URL WITHOUT inline credentials - the auth goes via the session (below),
+			# like all other requests of the addon (respects http_auth_mode
+			# basic/digest/none and SHA-256 digest). requests ignores inline
+			# user:password in the URL and percent-encoding the password would
+			# break the digest.
 			if not icon:
 				return None
 			if icon.startswith(('http://', 'https://')):
@@ -331,7 +330,7 @@ class BouquetPiconsMixin(object):
 			for t in threads:
 				t.join()
 
-		# vyhod z indexu mena, ktore uz v bouquete nie su
+		# drop names that are no longer in the bouquet from the index
 		for k in list(sources.keys()):
 			if k not in seen:
 				sources.pop(k, None)

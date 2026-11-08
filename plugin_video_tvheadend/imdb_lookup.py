@@ -57,105 +57,90 @@ try:
 except ImportError:
 	requests = None
 
-# Module-level logger. Predtým: logging.getLogger('plugin.video.tvheadend.imdb_lookup')
-# — TIETO LOGY NEŠLI DO archivCZSK.log (framework zachytí len cp.log_info()).
-# FIX 0.57.0: callback pattern. Provider.py si pri __init__ nastaví callback
-# cez set_log_callback(self.log_info) a set_log_debug_callback(self.log_debug).
-# Info messages → vždy viditeľné. Debug messages → len v ArchivCZSK Debug mode.
+# Module-level logger via callbacks (only cp.log_info()/log_debug() reach
+# archivCZSK.log). provider.py sets them in __init__ via
+# set_log_callback(self.log_info) and set_log_debug_callback(self.log_debug).
+# Info messages -> always visible. Debug messages -> only in ArchivCZSK Debug mode.
 _LOGGER = logging.getLogger('plugin.video.tvheadend.imdb_lookup')
-_LOG_CALLBACK = None        # info-level (vždy viditeľné)
-_LOG_DEBUG_CALLBACK = None  # debug-level (len v Debug mode)
+_LOG_CALLBACK = None        # info-level (always visible)
+_LOG_DEBUG_CALLBACK = None  # debug-level (only in Debug mode)
 
 def set_log_callback(callback):
-	"""Nastaviť log_info callback (provider.log_info). Pre warnings/info."""
+	"""Sets the log_info callback (provider.log_info). For warnings/info."""
 	global _LOG_CALLBACK
 	_LOG_CALLBACK = callback if callable(callback) else None
 
 def set_log_debug_callback(callback):
-	"""Nastaviť log_debug callback (provider.log_debug). Pre verbose tracing
-	ktoré sa zobrazuje len keď je v ArchivCZSK zapnutý Debug mode."""
+	"""Sets the log_debug callback (provider.log_debug). For verbose tracing
+	shown only when Debug mode is enabled in ArchivCZSK."""
 	global _LOG_DEBUG_CALLBACK
 	_LOG_DEBUG_CALLBACK = callback if callable(callback) else None
 
-# E2 / ArchivCZSK environment: persistent data dir via _paths helper,
-# logging via the standard logging module.
-try:
-	from ._paths import data_path as _data_path
+# Persistent data dir via the _paths helper, logging via the provider callbacks.
+from ._paths import data_path as _data_path
 
-	_DATA_DIR = _data_path('')  # data dir root, no filename suffix
+_DATA_DIR = _data_path('')  # data dir root, no filename suffix
 
-	def _log(level, msg):
-		# level je legacy Kodi xbmc.LOG* numeric:
-		#   0=DEBUG, 1=INFO, 2=NOTICE, 3=WARNING, 4=ERROR, 5=FATAL
-		# Mapping (FIX 0.57.0):
-		#   level >= 3 (warning+) → log_info (vždy viditeľné)
-		#   level 0-2 (debug/info/notice) → log_debug (len v Debug mode)
-		# Plus prefix '[Tvheadend.imdb]' pre easy grep.
-		try:
-			if level and level >= 3:
-				prefix = '[Tvheadend.imdb] WARNING: '
-				if _LOG_CALLBACK is not None:
-					_LOG_CALLBACK(prefix + str(msg))
-					return
-				# Fallback: stdlib logger
-				_LOGGER.warning('%s', msg)
+def _log(level, msg):
+	# level is the legacy Kodi xbmc.LOG* numeric:
+	#   0=DEBUG, 1=INFO, 2=NOTICE, 3=WARNING, 4=ERROR, 5=FATAL
+	# Mapping:
+	#   level >= 3 (warning+) -> log_info (always visible)
+	#   level 0-2 (debug/info/notice) -> log_debug (only in Debug mode)
+	# Plus the '[Tvheadend.imdb]' prefix for easy grep.
+	try:
+		if level and level >= 3:
+			prefix = '[Tvheadend.imdb] WARNING: '
+			if _LOG_CALLBACK is not None:
+				_LOG_CALLBACK(prefix + str(msg))
+				return
+			# Fallback: stdlib logger
+			_LOGGER.warning('%s', msg)
+		else:
+			prefix = '[Tvheadend.imdb] '
+			# Prefer debug callback (silenced in normal mode)
+			if _LOG_DEBUG_CALLBACK is not None:
+				_LOG_DEBUG_CALLBACK(prefix + str(msg))
+			elif _LOG_CALLBACK is not None:
+				_LOG_CALLBACK(prefix + str(msg))
 			else:
-				prefix = '[Tvheadend.imdb] '
-				# Prefer debug callback (silenced in normal mode)
-				if _LOG_DEBUG_CALLBACK is not None:
-					_LOG_DEBUG_CALLBACK(prefix + str(msg))
-				elif _LOG_CALLBACK is not None:
-					_LOG_CALLBACK(prefix + str(msg))
-				else:
-					_LOGGER.info('%s', msg)
+				_LOGGER.info('%s', msg)
+	except Exception:
+		pass
+
+# Module-level enable flag. The provider sets this at login() time
+# based on self.get_setting('online_metadata_lookup'). No file flag
+# needed (E2 has no "Invalid setting type" log spam problem like
+# Kodi 21) — provider just calls set_enabled(True/False) when its
+# config changes.
+_ENABLED = False
+_SETTING_STATE_LOGGED = False
+
+def _setting_enabled():
+	global _SETTING_STATE_LOGGED
+	if not _SETTING_STATE_LOGGED:
+		_SETTING_STATE_LOGGED = True
+		_log(1, 'feature %s' % ('ENABLED' if _ENABLED else 'disabled'))
+	return _ENABLED
+
+def set_enabled(enabled):
+	"""Toggle the feature on/off. Called by provider.login() after
+	reading the 'online_metadata_lookup' setting."""
+	global _ENABLED, _SETTING_STATE_LOGGED
+	new = bool(enabled)
+	if new != _ENABLED:
+		_ENABLED = new
+		# Reset the one-shot log marker so the next classify call
+		# logs the new state once.
+		_SETTING_STATE_LOGGED = False
+		# The toggle is an important info entry - via log_info (always visible)
+		# instead of _log(), which would map it to the debug level.
+		try:
+			if _LOG_CALLBACK is not None:
+				_LOG_CALLBACK('[Tvheadend.imdb] set_enabled: %s' %
+				              ('ON' if new else 'OFF'))
 		except Exception:
 			pass
-
-	# Module-level enable flag. The provider sets this at login() time
-	# based on self.get_setting('online_metadata_lookup'). No file flag
-	# needed (E2 has no "Invalid setting type" log spam problem like
-	# Kodi 21) — provider just calls set_enabled(True/False) when its
-	# config changes.
-	_ENABLED = False
-	_SETTING_STATE_LOGGED = False
-
-	def _setting_enabled():
-		global _SETTING_STATE_LOGGED
-		if not _SETTING_STATE_LOGGED:
-			_SETTING_STATE_LOGGED = True
-			_log(1, 'feature %s' % ('ENABLED' if _ENABLED else 'disabled'))
-		return _ENABLED
-
-	def set_enabled(enabled):
-		"""Toggle the feature on/off. Called by provider.login() after
-		reading the 'online_metadata_lookup' setting."""
-		global _ENABLED, _SETTING_STATE_LOGGED
-		new = bool(enabled)
-		if new != _ENABLED:
-			_ENABLED = new
-			# Reset the one-shot log marker so the next classify call
-			# logs the new state once.
-			_SETTING_STATE_LOGGED = False
-			# Toggle je dôležitý info entry — cez log_info (vždy viditeľné)
-			# namiesto _log() ktorý by ho mapoval na debug level.
-			try:
-				if _LOG_CALLBACK is not None:
-					_LOG_CALLBACK('[Tvheadend.imdb] set_enabled: %s' %
-					              ('ON' if new else 'OFF'))
-			except Exception:
-				pass
-except ImportError:
-	# Standalone test mode (no E2 / ArchivCZSK)
-	_DATA_DIR = '/tmp/imdb_lookup_test/'
-
-	def _log(level, msg):
-		print('imdb_lookup: %s' % msg)
-
-	def _setting_enabled():
-		return True
-
-	def set_enabled(enabled):
-		pass
 
 
 _IMDB_GRAPHQL_URL = 'https://caching.graphql.imdb.com/'
@@ -183,10 +168,8 @@ _SESSION_INITIALIZED = False
 # (defined in classifier.py). We import these as strings to avoid a circular
 # import — classifier.py imports this module, not the other way around.
 _IMDB_GENRE_TO_SUBCAT = {
-	# FIX 1.0.0 (audit): 'mv_dobrodr' a 'mv_animak' NEEXISTUJÚ — konštanty
-	# v classifier.py sú 'mv_dobrodruzny' a 'mv_animovany'. Nahrávky ktorým
-	# IMDb vrátilo Adventure/Animation/Family tak skončili v podžánri ktorý
-	# žiadne menu nevykresľuje a z Filmov/Seriálov ticho zmizli.
+	# Constant names must match classifier.py ('mv_dobrodruzny', 'mv_animovany'),
+	# otherwise the recordings would end up in a sub-genre no menu renders.
 	'Action':       'mv_akcny',
 	'Adventure':    'mv_dobrodruzny',
 	'Animation':    'mv_animovany',
@@ -315,9 +298,8 @@ def _load_cache_if_needed():
 		if not os.path.isfile(path):
 			return
 		try:
-			# FIX 1.0.0 (audit): io.open kvôli Py2 — builtin open() tam
-			# nepozná kwarg encoding, takže celé načítanie cache padalo
-			# do except vetvy a IMDb cache sa nikdy nenačítala.
+			# io.open because of Py2 - the builtin open() there
+			# doesn't know the encoding kwarg.
 			with io.open(path, 'r', encoding='utf-8') as f:
 				_CACHE_STATE['data'] = json.load(f)
 			_log(0, 'cache loaded: %d entries' % len(_CACHE_STATE['data']))
@@ -336,8 +318,8 @@ def _save_cache(force=False):
 			return
 		try:
 			tmp = _cache_path() + '.tmp'
-			# FIX 1.0.0 (audit): io.open + fallback za os.replace (Py3-only),
-			# rovnaký vzor ako v _watched_history._save_watched_history().
+			# io.open + fallback for os.replace (Py3-only),
+			# same pattern as in _watched_history._save_watched_history().
 			with io.open(tmp, 'w', encoding='utf-8') as f:
 				f.write(json.dumps(_CACHE_STATE['data'],
 				                   ensure_ascii=False, indent=1))

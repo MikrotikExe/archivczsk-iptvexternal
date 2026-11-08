@@ -1,3 +1,7 @@
+1.1: 08.11.2026
+- nová ikona doplnku (oficiálne logo PlayLive)
+- úprava kódu (komentáre v angličtine, odstránené nepoužívané časti), bez zmeny funkcií
+
 1.0.0: prvé stabilné vydanie (26.10.2026)
 - katalóg z verejného offer.json: práve beží, nadchádzajúce a odvysielané eventy,
   videá / záznamy, celá ponuka a vyhľadávanie (na strane doplnku)

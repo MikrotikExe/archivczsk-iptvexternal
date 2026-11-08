@@ -28,7 +28,7 @@ framework:
 - Auto-generovaný Enigma2 userbouquet pre TV + Rádio
 - Priama EPG injekcia do Enigma2 `eEPGCache` (bez potreby epgimport pluginu)
 - Natívny DVB prehrávač (OE≥2.5) pre zapovanie v userbouquete aj prehrávanie
-  priamo v doplnku (live + DVR) — prehráva cez hardvérový demux prijímača, čím
+  priamo v doplnku (živé vysielanie) — prehráva cez hardvérový demux prijímača, čím
   zachová natívne DVB titulky/teletext; vyžaduje na Tvheadend serveri povolenú
   plain/basic autentifikáciu (Authentication type = „Both plain and digest")
 - Lokalizácia: 🇸🇰 slovenčina, 🇨🇿 čeština, 🇬🇧 angličtina

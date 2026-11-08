@@ -4,31 +4,30 @@ import re
 
 
 class BouquetDvbMixin(object):
-	"""DVB service-ref prepis bouquetov pre TvheadendBouquetXmlEpgGenerator.
-	Vynate z bouquet.py v 0.90.0 (refaktor, bez zmeny spravania).
-	FIX 1.0.2: picon remap presunuty do _bouquet_picons.py (BouquetPiconsMixin).
-	Zavisi na _read_lines/_write_lines/_log (BouquetCommonMixin) a hooku
-	get_bouquet_channels (hlavna trieda) cez MRO; pouziva self._key_to_url."""
+	"""DVB service-ref rewrite of the bouquets for TvheadendBouquetXmlEpgGenerator.
+	The picon remap lives in _bouquet_picons.py (BouquetPiconsMixin).
+	Depends on _read_lines/_write_lines/_log (BouquetCommonMixin) and the hook
+	get_bouquet_channels (main class) via MRO; uses self._key_to_url."""
 
 	def _rewrite_bouquets_to_dvb(self):
 		"""
-		0.72.0: Prepíše vygenerované userbouquet súbory na natívny DVB player.
+		Rewrites the generated userbouquet files to the native DVB player.
 
-		Framework zapíše každý kanál ako:
-		  #SERVICE 5002:0:1:SID:TSID:ONID:NS:0:0:0:<Playlive proxy URL>:NÁZOV
-		Native DVB potrebuje:
-		  #SERVICE 1:0:1:SID:TSID:ONID:NS:0:0:0:<priama TVH URL>:NÁZOV
+		The framework writes every channel as:
+		    #SERVICE 5002:0:1:SID:TSID:ONID:NS:0:0:0:<Playlive proxy URL>:NAME
+		Native DVB needs:
+		    #SERVICE 1:0:1:SID:TSID:ONID:NS:0:0:0:<direct TVH URL>:NAME
 
-		Menia sa LEN dve veci: typ (pole 0 -> '1') a URL (pole 10 -> priama
-		TVH URL, profil pass, ':' escapnuté na '%3a'). Polia 1-9 (SID/TSID/NS)
-		a názov ostávajú netknuté -> picon aj EPG párovanie sa zachová.
+		ONLY two things change: the type (field 0 -> '1') and the URL (field 10 -> direct
+		TVH URL, profile pass, ':' escaped to '%3a'). Fields 1-9 (SID/TSID/NS) and the
+		name stay untouched -> picon and EPG matching is preserved.
 
-		Mapovanie kanál->URL je POZIČNÉ: poradie ne-separátorových riadkov v
-		súbore zodpovedá poradiu get_bouquet_channels(channel_type). Tým sa
-		vyhneme dekódovaniu frameworkového Playlive kľúča.
+		The channel->URL mapping is POSITIONAL: the order of the non-separator lines in
+		the file matches the order of get_bouquet_channels(channel_type). This avoids
+		decoding the framework's Playlive key.
 
-		POZOR: native DVB http zdroj robí BASIC auth. Server musí mať povolený
-		plain/basic ("Both plain and digest"), inak DVB chain neoverí.
+		CAUTION: the native DVB http source does BASIC auth. The server must allow
+		plain/basic ("Both plain and digest"), otherwise the DVB chain fails to authenticate.
 		"""
 		base = "/etc/enigma2"
 		try:
@@ -47,7 +46,7 @@ class BouquetDvbMixin(object):
 			channel_type = 'radio' if 'radio' in fn else 'tv'
 			path = os.path.join(base, fn)
 
-			# Priame URL v poradí (ne-separátorové kanály), profil pass.
+			# direct URLs in order (non-separator channels), profile pass.
 			urls = []
 			try:
 				for ch in self.get_bouquet_channels(channel_type):
@@ -72,39 +71,39 @@ class BouquetDvbMixin(object):
 					continue
 				ref = line[len('#SERVICE '):]
 				parts = ref.split(':')
-				# marker (1:64:...) alebo FROM BOUQUET -> nechaj tak
+				# marker (1:64:...) or FROM BOUQUET -> leave as is
 				if 'FROM BOUQUET' in line or (len(parts) > 1 and parts[1] == '64'):
 					out.append(line)
 					continue
-				# kanálový riadok
+				# channel line
 				url_enc = urls[idx] if idx < len(urls) else ''
 				idx += 1
 				if not url_enc or len(parts) < 11:
-					out.append(line)   # bez URL nechaj pôvodný (typ + proxy)
+					out.append(line)   # without a URL keep the original (type + proxy)
 					continue
 				parts[0] = '1'          # eServiceFactoryDVB
-				parts[10] = url_enc     # priama TVH URL
+				parts[10] = url_enc     # direct TVH URL
 				out.append('#SERVICE ' + ':'.join(parts))
 				rewritten += 1
 
 			if idx != len(urls):
 				self._log("_rewrite_bouquets_to_dvb: %s count mismatch "
-				          "(lines=%d, channels=%d) — niektoré kanály neprepísané"
+				          "(lines=%d, channels=%d) - some channels not rewritten"
 				          % (fn, idx, len(urls)))
 
 			if rewritten and self._write_lines(path, out):
 				total += rewritten
 				self._log("_rewrite_bouquets_to_dvb: %s -> %d DVB refs" % (fn, rewritten))
 
-		self._log("_rewrite_bouquets_to_dvb: hotovo, spolu %d refs" % total)
+		self._log("_rewrite_bouquets_to_dvb: done, %d refs total" % total)
 
 	def _dvb_url_for_key(self, channel_key):
-		"""Priama TVH URL pre kanál: profil vynútený na pass, ':' -> '%3a'."""
+		"""Direct TVH URL for the channel: profile forced to pass, ':' -> '%3a'."""
 		url = self._key_to_url.get(channel_key, '') if channel_key else ''
 		if not url:
 			return ''
-		# Vynúť profil pass (verifikovaný pre native demux; transcode profily
-		# môžu na HW demuxe robiť problém s PIDmi/timingom).
+		# force the pass profile (verified for the native demux; transcode profiles
+		# may cause PID/timing problems on the HW demux).
 		if 'profile=' in url:
 			url = re.sub(r'profile=[^&]*', 'profile=pass', url)
 		else:

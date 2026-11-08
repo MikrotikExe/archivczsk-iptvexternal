@@ -4,13 +4,13 @@ from tools_archivczsk.http_handler.playlive import PlayliveTVHTTPRequestHandler
 
 from .provider import TvheadendContentProvider
 
-# 0.62.0: HTSP mód sa používa LEN pre dáta (kanály/EPG/DVR cez port 9982).
-# Streamovanie ide PRIAMO cez TVH HTTP endpoint (stream/channelid/, dvrfile/)
-# na porte 9981 — rovnako ako klasický HTTP mód. Preto stačí framework
-# PlayliveTVHTTPRequestHandler (base64 decode channel key + redirect na
-# stream URL + built-in 15-min LRU cache). Vlastný HTSP→MPEG-TS proxy
-# (P_htsp endpoint) bol odstránený — exteplayer3 nemá demuxer API ako
-# Kodi pvr.hts, takže natívne HTSP streamovanie na Enigme nie je možné.
+# The HTSP mode is used ONLY for data (channels/EPG/DVR via port 9982).
+# Streaming goes DIRECTLY through the TVH HTTP endpoint (stream/channelid/, dvrfile/)
+# on port 9981 - like the classic HTTP mode. So the framework
+# PlayliveTVHTTPRequestHandler is enough (base64 decode of the channel key + redirect
+# to the stream URL + built-in 15-min LRU cache). An own HTSP->MPEG-TS proxy
+# (P_htsp endpoint) was removed - exteplayer3 has no demuxer API like Kodi pvr.hts,
+# so native HTSP streaming on Enigma isn't possible.
 
 
 def main(addon):

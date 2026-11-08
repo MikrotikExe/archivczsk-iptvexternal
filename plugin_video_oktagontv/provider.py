@@ -16,8 +16,8 @@ class OktagonTVContentProvider(CommonContentProvider):
 	def __init__(self):
 		CommonContentProvider.__init__(self, 'OktagonTV')
 		self.login_settings_names = ('username', 'password')
-		self.oktagontv = OktagonTV(self)   # Tivio strana - prihlásenie + prehrávanie (getSourceUrl)
-		self.api = OktagonApi(self)         # OKTAGON katalóg (api.oktagonmma.com) - verejný
+		self.oktagontv = OktagonTV(self)   # Tivio side - login + playback (getSourceUrl)
+		self.api = OktagonApi(self)         # OKTAGON catalogue (api.oktagonmma.com) - public
 		self.tmp_dir = '/tmp/'
 
 	# ##################################################################################################################
@@ -38,7 +38,7 @@ class OktagonTVContentProvider(CommonContentProvider):
 		self.add_dir(self._("Packages / PPV"), cmd=self.list_catalog, kind='BUNDLE')
 
 	# ##################################################################################################################
-	# Vyhľadávanie (OKTAGON nemá verejný vyhľadávací endpoint - filtrujeme na strane doplnku)
+	# Search (OKTAGON has no public search endpoint - filtered on the addon side)
 	# ##################################################################################################################
 
 	def search(self, keyword, search_id=None):
@@ -66,7 +66,7 @@ class OktagonTVContentProvider(CommonContentProvider):
 			self.add_tivio_video(it)
 
 	# ##################################################################################################################
-	# Obrazovky a riadky Tivia (rovnaká štruktúra, akú zobrazuje web)
+	# Tivio screens and rows (the same structure the web shows)
 	# ##################################################################################################################
 
 	def list_row(self, row_id, page=0):
@@ -102,20 +102,20 @@ class OktagonTVContentProvider(CommonContentProvider):
 				if cmd_next:
 					self.add_next(cmd_next, **(next_args or {}))
 			elif itype == 'tvChannel':
-				# nepodporovaná položka (live TV kanály OKTAGON nemá)
+				# unsupported item (OKTAGON has no live TV channels)
 				continue
 			else:
 				self.log_error("Unsupported OKTAGON item type: %s" % itype)
 
 	# ##################################################################################################################
-	# Zápasy: to isté, čo web zobrazuje na /sk/fights - riadky obrazovky + najnovšie zápasy
+	# Fights: the same the web shows on /sk/fights - screen rows + latest fights
 	# ##################################################################################################################
 
 	def list_fights(self):
-		# 1) najnovšie zápasy priamo z Firestore (nezávislé na Tivio cloud funkciách)
+		# 1) latest fights directly from Firestore (independent of Tivio cloud functions)
 		self.add_dir(self._("Latest"), cmd=self.list_latest)
 
-		# 2) riadky, ktoré má web na stránke Zápasy (Tivio getRowsInScreen3)
+		# 2) rows the web has on the Fights page (Tivio getRowsInScreen3)
 		rows = 0
 		try:
 			for it in self.oktagontv.get_screen_items(self.oktagontv.client.SCREEN_FIGHTS):
@@ -127,7 +127,7 @@ class OktagonTVContentProvider(CommonContentProvider):
 		except Exception as e:
 			self.log_error("OKTAGON fights screen error: %s" % error_text(e))
 
-		# 3) záloha: ak sa riadky nenačítali, ponúkni aspoň turnaje (inak je zoznam v Turnajoch)
+		# 3) fallback: if the rows didn't load, offer at least the tournaments (otherwise the list is in Tournaments)
 		if rows == 0:
 			self.log_info("Fights screen returned no rows - falling back to tournaments")
 			for it in self._tournament_items():
@@ -146,7 +146,7 @@ class OktagonTVContentProvider(CommonContentProvider):
 			self.add_tivio_video(it)
 
 	# ##################################################################################################################
-	# Turnaje -> zápasy v turnaji
+	# Tournaments -> fights in a tournament
 	# ##################################################################################################################
 
 	def _tournament_items(self):
@@ -167,13 +167,13 @@ class OktagonTVContentProvider(CommonContentProvider):
 		items = self._tournament_items()
 
 		if not items:
-			# záloha: turnaje z verejného katalógu (len tie, ktoré ešte len budú)
+			# fallback: tournaments from the public catalogue (only the upcoming ones)
 			self.log_info("Falling back to banners for tournaments")
 			return self.list_events()
 
 		groups = _group_tournaments(items)
 
-		# ak vyšla len jedna skupina, nemá zmysel robiť medzikrok
+		# if only one group came out, an intermediate step makes no sense
 		if len(groups) < 2:
 			self._add_tournament_items(sorted(items, key=_tournament_sort_key))
 			return
@@ -238,7 +238,7 @@ class OktagonTVContentProvider(CommonContentProvider):
 			self.add_tivio_video(it)
 
 	# ##################################################################################################################
-	# Pořady (relácie) -> epizódy
+	# Shows -> episodes
 	# ##################################################################################################################
 
 	def list_shows(self):
@@ -262,7 +262,7 @@ class OktagonTVContentProvider(CommonContentProvider):
 	# ##################################################################################################################
 
 	def add_tivio_video(self, it):
-		# položka priamo z Tivia (zápas / epizóda) - prehráva sa cez getSourceUrl
+		# item directly from Tivio (fight / episode) - played via getSourceUrl
 		title = it['title']
 		if it.get('playable') == 0:
 			title += _I(' *')
@@ -284,7 +284,7 @@ class OktagonTVContentProvider(CommonContentProvider):
 	# ##################################################################################################################
 
 	def list_catalog(self, kind):
-		# BUNDLE/PASS berieme spolu ako balíčky (oba typy vracia /banners, viď oktagon_api.py)
+		# BUNDLE/PASS are taken together as packages (both types are returned by /banners, see oktagon_api.py)
 		types = ['BUNDLE', 'PASS'] if kind == 'BUNDLE' else [kind]
 		try:
 			items = self.api.get_banners(types=types)
@@ -314,7 +314,7 @@ class OktagonTVContentProvider(CommonContentProvider):
 			'title': it['title'],
 		}
 
-		# PASS/BUNDLE nie sú prehrateľné video - len info
+		# PASS/BUNDLE aren't playable video - info only
 		if it['type'] in ('BUNDLE', 'PASS') or not it.get('video_source'):
 			self.add_video(title, it.get('img'), info_labels, download=False, cmd=self.noop)
 			return
@@ -335,7 +335,7 @@ class OktagonTVContentProvider(CommonContentProvider):
 
 		vst = item.get('video_source_type')
 
-		# Niektoré promo videá sú hostované na YouTube - prehráme cez doplnok plugin.video.yt
+		# Some promo videos are hosted on YouTube - played via the plugin.video.yt addon
 		if vst == 'YOUTUBE':
 			yt_url = 'https://www.youtube.com/watch?v=' + video_source
 			self.call_another_addon('plugin.video.yt', {'url': yt_url, 'title': item['title']}, 'resolve')
@@ -345,26 +345,26 @@ class OktagonTVContentProvider(CommonContentProvider):
 			self.show_error(to_text(self._("Unsupported video source: %s")) % to_text(vst))
 			return
 
-		# Živý prenos pred svojím začiatkom na Tivio CDN ešte neexistuje - manifest vráti HTTP 500.
-		# Nemá zmysel to skúšať, radšej rovno povedzme, kedy prenos začína.
+		# A live broadcast doesn't exist on the Tivio CDN before its start - the manifest returns HTTP 500.
+		# No point trying, better say right away when the broadcast starts.
 		start_ts = _start_timestamp(item)
 		if start_ts and start_ts > time() + 60:
 			self.show_info(self._("The broadcast hasn't started yet. It starts at %s.") % strftime('%d.%m.%Y %H:%M', localtime(start_ts)), noexit=True)
 			return
 
-		# STREAM = živý event, VIDEO = záznam. Tivio documentType je v oboch prípadoch "video"
-		# (overené na živom prenose 1.8.2026 aj na záznamoch).
+		# STREAM = live event, VIDEO = recording. The Tivio documentType is "video" in both cases
+		# (verified on a live broadcast on 1.8.2026 and on recordings).
 		video_type = 'video'
 		live = item.get('type') == 'STREAM'
 
-		# Pri živých eventoch Tivio vracia zakaždým nový zdroj (sessionId) a niekedy taký,
-		# ktorý ešte nevysiela (manifest = HTTP 500). Preto to pri live skúsime viackrát.
+		# For live events Tivio returns a new source (sessionId) every time and sometimes one
+		# that isn't broadcasting yet (manifest = HTTP 500). So for live it is tried several times.
 		attempts = 3 if live else 1
 		tried = []
 
-		# Pri živých prenosoch žiadame HLS (poradie capabilities rozhoduje) - z DASH
-		# manifestu sa dá prehrať len tak, ako ho poslal Tivio, kým z HLS master
-		# playlistu vieme cez proxy vybrať konkrétnu kvalitu aj českú zvukovú stopu.
+		# For live broadcasts HLS is requested (the order of capabilities decides) - a DASH
+		# manifest can only be played as Tivio sent it, while from an HLS master playlist
+		# a specific quality and the Czech audio track can be selected via the proxy.
 		protocol = 'hls' if live else None
 
 		for attempt in range(attempts):
@@ -375,7 +375,7 @@ class OktagonTVContentProvider(CommonContentProvider):
 			except Exception as e:
 				msg = error_text(e)
 				self.log_error("getSourceUrl failed: %s" % msg)
-				# napr. budúci event (zatiaľ bez streamu), alebo chýba predplatné/PPV
+				# e.g. a future event (no stream yet), or a missing subscription/PPV
 				self.show_error(msg or self._("This content is not available (subscription/PPV needed)."))
 				return
 
@@ -383,15 +383,20 @@ class OktagonTVContentProvider(CommonContentProvider):
 			self.log_info("OKTAGON stream URL (%d/%d): %s" % (attempt + 1, attempts, safe_url(url)))
 
 			if not url or url in tried:
-				# ten istý zdroj, ktorý pred chvíľou nefungoval - netreba znova
+				# the same source that didn't work a moment ago - no need to retry
 				continue
 
 			tried.append(url)
 
-			if live:
-				# Parameter ?start= je timeshift od začiatku prenosu - prehrávač z neho
-				# dostával nemonotónne časové značky (kockovanie, výpadky zvuku).
-				# Bez neho ide stream zo živej hrany. pairingId musí zostať.
+			# A finished event comes back with ?start=...&end=... - that is a replay of the whole
+			# broadcast (VOD playlist with ENDLIST), not a live stream. With start= removed the server
+			# returns only a short live window with broken variant URIs and the player ends on EOF.
+			replay = live and _is_replay_url(url)
+
+			if live and not replay:
+				# The ?start= parameter is a timeshift from the start of the broadcast - the player
+				# got non-monotonic timestamps from it (blocking, audio dropouts).
+				# Without it the stream goes from the live edge. pairingId must stay.
 				url = _live_edge_url(url)
 
 				if not self._manifest_available(url):
@@ -399,6 +404,8 @@ class OktagonTVContentProvider(CommonContentProvider):
 
 				ret = self.add_live_streams(url, info.get('sourceHistory') or [], item['title'])
 			else:
+				if replay:
+					self.log_info("Finished event - playing the replay as VOD")
 				try:
 					ret = self.resolve_streams(url, item['title'])
 				except Exception as e:
@@ -414,7 +421,7 @@ class OktagonTVContentProvider(CommonContentProvider):
 	# ##################################################################################################################
 
 	def _manifest_available(self, url):
-		# rýchla kontrola, či zdroj naozaj vysiela (nefunkčný vracia HTTP 500)
+		# quick check whether the source is really broadcasting (a dead one returns HTTP 500)
 		try:
 			response = self.oktagontv.client.req_session.get(url, timeout=10, stream=True)
 			status = response.status_code
@@ -432,20 +439,20 @@ class OktagonTVContentProvider(CommonContentProvider):
 	# ##################################################################################################################
 
 	def add_live_streams(self, url, source_history, title):
-		# 1) cez proxy - master playlist sa prefiltruje na zvolenú kvalitu (+ česká stopa)
+		# 1) via the proxy - the master playlist is filtered to the selected quality (+ Czech track)
 		proxy_ok = False
 		try:
 			proxy_ok = self.resolve_streams(url, title, True)
 		except Exception as e:
 			self.log_error("Failed to load stream manifest: %s" % error_text(e))
 
-		# 2) priamo manifest - keby proxy zlyhala, nech je stále čo prehrať
+		# 2) the manifest directly - if the proxy fails, there is still something to play
 		self.add_play(to_text(title) + u'  ' + to_text(self._("(direct stream)")), url,
 		              info_labels={'quality': 'auto'}, live=True)
 
-		# sourceHistory (ten istý stream bez sessionId) sa do zoznamu nedáva:
-		# master playlist síce vráti HTTP 200, ale segmenty už bez session CDN odmietne
-		# a prehrávač skončí okamžite na EOF (overené na živom prenose 1.8.2026).
+		# sourceHistory (the same stream without sessionId) isn't added to the list:
+		# the master playlist returns HTTP 200, but the CDN refuses the segments without a session
+		# and the player ends immediately on EOF (verified on a live broadcast on 1.8.2026).
 		for source_url in source_history or []:
 			self.log_debug("Ignoring session-less live source (segments return 401): %s" % safe_url(source_url))
 
@@ -471,7 +478,8 @@ class OktagonTVContentProvider(CommonContentProvider):
 			if not streams:
 				return False
 			for s in streams:
-				url = stream_key_to_hls_url(self.http_endpoint, {'url': s['playlist_url'], 'bandwidth': s['bandwidth']})
+				stream_key = {'url': s['playlist_url'], 'bandwidth': s['bandwidth']}
+				url = stream_key_to_hls_url(self.http_endpoint, stream_key)
 				info_labels = {'bandwidth': int(s['bandwidth'])}
 				height = _resolution_height(s.get('resolution'))
 				if height:
@@ -492,16 +500,16 @@ class OktagonTVContentProvider(CommonContentProvider):
 	# ##################################################################################################################
 
 	def _get_streams(self, get_streams, manifest_url):
-		# Varianty z manifestu obmedzené nastavením max_bitrate. Ak filter vyradí všetky
-		# (napr. limit 2 Mbit/s a najnižšia kvalita má viac), vráti sa aspoň najnižšia
-		# varianta - inak by prehrávanie skončilo hláškou "stream nie je dostupný".
+		# Variants from the manifest limited by the max_bitrate setting. If the filter drops all
+		# of them (e.g. a 2 Mbit/s limit and the lowest quality has more), at least the lowest
+		# variant is returned - otherwise playback would end with "stream is not available".
 		max_bitrate = self.get_setting('max_bitrate')
 		streams = get_streams(manifest_url, self.oktagontv.client.req_session, max_bitrate=max_bitrate)
 
 		if not streams and max_bitrate and int(max_bitrate) > 0:
 			streams = get_streams(manifest_url, self.oktagontv.client.req_session)
 			if streams:
-				# zoznam je zoradený od najvyššieho bitrate -> posledná je najnižšia
+				# the list is sorted from the highest bitrate -> the last one is the lowest
 				streams = streams[-1:]
 				self.log_info("No stream variant under %s Mbit/s - falling back to the lowest one (%s bps)" % (max_bitrate, streams[0].get('bandwidth')))
 
@@ -509,13 +517,13 @@ class OktagonTVContentProvider(CommonContentProvider):
 
 
 # ##################################################################################################################
-# Pomocníci pre živé prenosy
+# Helpers for live broadcasts
 # ##################################################################################################################
 
 def _live_edge_url(url):
 	"""
-	Odreže z URL manifestu parameter start= (timeshift od začiatku prenosu).
-	Ostatné parametre (napr. pairingId) musia zostať, inak CDN vráti 401.
+	Cuts the start= parameter (timeshift from the start of the broadcast) from the manifest URL.
+	The other parameters (e.g. pairingId) must stay, otherwise the CDN returns 401.
 	"""
 	if not url or '?' not in url:
 		return url
@@ -525,6 +533,12 @@ def _live_edge_url(url):
 	return base + ('?' + '&'.join(keep) if keep else '')
 
 
+def _is_replay_url(url):
+	"""True when the manifest URL of a live source carries an end= parameter, i.e. the event is over."""
+	query = (url or '').partition('?')[2]
+	return any(p.startswith('end=') for p in query.split('&'))
+
+
 def _resolution_height(resolution):
 	# "1920x1080" -> "1080"
 	m = re.search(r'x(\d+)', resolution or '')
@@ -532,18 +546,18 @@ def _resolution_height(resolution):
 
 
 # ##################################################################################################################
-# Zoskupenie turnajov do sérií (OKTAGON, PML, THE RING, ...) - v Tiviu sú všetky
-# v jednom zozname, na prijímači je prehľadnejšie mať ich v samostatných zložkách.
+# Grouping of tournaments into series (OKTAGON, PML, THE RING, ...) - in Tivio they are all
+# in one list, on the receiver it is clearer to have them in separate folders.
 # ##################################################################################################################
 
 OTHER_GROUP_KEY = '__other__'
 
 
 def _series_name(title):
-	# názov série = časť názvu pred prvým číslom ("OKTAGON 45: Štvanice" -> "OKTAGON")
+	# series name = the part of the name before the first digit ("OKTAGON 45: Štvanice" -> "OKTAGON")
 	title = (title or '').strip()
 	name = re.split(r'\d', title, 1)[0]
-	name = name.strip(u' :-\u2013,.')  # aj pomlčka (en dash) - unicode literál kvôli py2
+	name = name.strip(u' :-\u2013,.')  # also the en dash - unicode literal because of py2
 	return name or title
 
 
@@ -562,8 +576,8 @@ def _tournament_sort_key(item):
 
 def _group_tournaments(items):
 	"""
-	Vráti zoznam trojíc (kľúč, zobrazovaný názov alebo None, položky).
-	Kľúč sa posiela ako parameter príkazu, preto musí byť stabilný reťazec.
+	Returns a list of triples (key, display name or None, items).
+	The key is passed as a command parameter, so it must be a stable string.
 	"""
 	prelim = {}
 	display = {}
@@ -575,7 +589,7 @@ def _group_tournaments(items):
 			display[key] = name
 		prelim[key].append(it)
 
-	# "THE RING PRAHA" patrí pod "THE RING" - zlúčime dlhšie názvy pod kratšie
+	# "THE RING PRAHA" belongs under "THE RING" - longer names are merged under the shorter ones
 	keys = sorted(prelim.keys(), key=lambda k: (len(k), k))
 	groups = {}
 	group_display = {}
@@ -608,7 +622,7 @@ def _group_tournaments(items):
 # ##################################################################################################################
 
 def _start_timestamp(item):
-	# začiatok eventu z katalógu OKTAGONu (napr. "2026-08-01T15:40:00.000Z") ako UTC timestamp
+	# event start from the OKTAGON catalogue (e.g. "2026-08-01T15:40:00.000Z") as a UTC timestamp
 	start_date = item.get('start_date')
 	if not start_date:
 		return None
@@ -621,7 +635,7 @@ def _start_timestamp(item):
 # ##################################################################################################################
 
 def _strip_html(text):
-	# popisy z OKTAGON API sú HTML - použijeme čistič z frameworku (rieši aj entity a <br>)
+	# descriptions from the OKTAGON API are HTML - the framework cleaner is used (handles entities and <br> too)
 	if not text:
 		return ''
 	try:

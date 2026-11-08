@@ -1,20 +1,19 @@
 # -*- coding: utf-8 -*-
 """
-htsp.py — HTSP klient pre Tvheadend (port 9982), IBA metadáta.
+htsp.py - HTSP client for Tvheadend (port 9982), metadata ONLY.
 
-Súčasť plugin_video_tvheadend. Poskytuje:
+Part of plugin_video_tvheadend. Provides:
   - HTSP handshake + SHA1 digest auth
-  - HTSMSG binárna serializácia
-  - načítanie kanálov, tagov, EPG, DVR cez enableAsyncMetadata
+  - HTSMSG binary serialization
+    - loading of channels, tags, EPG, DVR via enableAsyncMetadata
 
-Streamovanie cez HTSP (subscribe -> MPEG-TS mux -> lokálny proxy) tu
-NIE JE — bolo odstránené, lebo exteplayer3 nemá demuxer API ako Kodi
-pvr.hts. Aj v HTSP móde ide live aj DVR cez HTTP endpointy na 9981
-(viď _stream_urls.py). Docstring to do 0.90.0 tvrdil opačne.
-(FIX 1.0.0 — audit.)
+Streaming via HTSP (subscribe -> MPEG-TS mux -> local proxy) is NOT here - it
+was removed, because exteplayer3 has no demuxer API like Kodi pvr.hts. In HTSP
+mode too, live and DVR go through the HTTP endpoints on 9981 (see
+_stream_urls.py).
 
-Overené: VU+ Uno4K SE, OpenATV, Python 3.13, HTSP v44.
-Py2/Py3 kompatibilné.
+Verified: VU+ Uno4K SE, OpenATV, Python 3.13, HTSP v44.
+Py2/Py3 compatible.
 """
 import socket
 import struct
@@ -29,7 +28,7 @@ def _to_bytes(s):
 	return s if isinstance(s, bytes) else s.encode('utf-8')
 
 
-# ---- HTSMSG (rovnaké ako v diagnostike) ----
+# ---- HTSMSG (the same as in the diagnostics) ----
 def _int_min(n):
 	if n == 0: return b'\x00'
 	out = bytearray()
@@ -94,27 +93,27 @@ def deserialize(data):
 
 
 class HTSPConnectionLimit(IOError):
-	"""Server odmietol spojenie kvôli limitu súbežných spojení daného
-	užívateľa (Access entry -> "Limit connections").
+	"""The server refused the connection because of the concurrent connection limit
+	of the user (Access entry -> "Limit connections").
 
-	FIX 1.0.0 (audit): Tvheadend v takom prípade odpovie na `authenticate`
-	mapou {noaccess: 1, connlimit: 1} a spojenie zavrie. Predtým plugin
-	testoval iba `noaccess` a hlásil "HTSP autentifikácia zlyhala", čo
-	vyzerá ako zlé heslo — pritom prihlasovacie údaje sú v poriadku a
-	server je len obsadený (typicky beží live stream toho istého užívateľa).
+	Tvheadend answers `authenticate` with the map {noaccess: 1, connlimit: 1} in
+	that case and closes the connection. Previously only `noaccess` was tested and
+	"HTSP authentication failed" was reported, which looks like a wrong password -
+	while the credentials are fine and the server is only busy (typically a live
+	stream of the same user is running).
 	"""
 	pass
 
 
 # ============================================================
-# HTSP klient s metadata + auth
+# HTSP client with metadata + auth
 # ============================================================
 class HTSPClient(object):
-	"""HTSP klient pre Tvheadend. Drží spojenie, vie načítať
-	kanály/EPG/DVR a subscribe na stream.
+	"""HTSP client for Tvheadend. Holds the connection, can load
+	channels/EPG/DVR and subscribe to a stream.
 
-	cp = content provider doplnku (na logging cez cp.log_info);
-	môže byť None pre samostatné použitie.
+	cp = content provider of the addon (for logging via cp.log_info);
+	may be None for standalone use.
 	"""
 
 	def __init__(self, host, port=9982, user='', pwd='', cp=None, timeout=15):
@@ -137,13 +136,13 @@ class HTSPClient(object):
 		except Exception:
 			pass
 
-	# ---- spojenie ----
+	# ---- connection ----
 	def connect(self):
 		self.sock = socket.create_connection((self.host, self.port), self.timeout)
 		self._hello()
 		if not self._auth():
-			raise IOError('HTSP autentifikácia zlyhala')
-		self._log('pripojený k %s:%d (HTSP v%s, %s)' % (
+			raise IOError('HTSP authentication failed')
+		self._log('connected to %s:%d (HTSP v%s, %s)' % (
 			self.host, self.port, self.server_version, self.server_name))
 
 	def close(self):
@@ -166,7 +165,7 @@ class HTSPClient(object):
 	def _recv(self):
 		hdr = self._recv_n(4)
 		if len(hdr) < 4:
-			raise IOError('HTSP spojenie zatvorené')
+			raise IOError('HTSP connection closed')
 		length = struct.unpack('>I', hdr)[0]
 		return deserialize(self._recv_n(length))
 
@@ -175,7 +174,7 @@ class HTSPClient(object):
 			m = self._recv()
 			if m.get('seq') == seq:
 				return m
-		raise IOError('HTSP: nedorazila odpoveď seq=%d' % seq)
+		raise IOError('HTSP: no reply for seq=%d' % seq)
 
 	def _recv_n(self, n):
 		buf = b''
@@ -207,36 +206,36 @@ class HTSPClient(object):
 		reply = self._recv_reply(s)
 		if reply.get('connlimit'):
 			raise HTSPConnectionLimit(
-				'Tvheadend odmietol HTSP spojenie: prekročený limit súbežných '
-				'spojení používateľa %r (Access entry -> Limit connections). '
-				'Prihlasovacie údaje sú v poriadku.' % (self.user or ''))
+				'Tvheadend refused the HTSP connection: connlimit - concurrent '
+				'connection limit of user %r reached (Access entry -> Limit connections). '
+				'The credentials are OK.' % (self.user or ''))
 		return not reply.get('noaccess')
 
-	# ---- metadata: kanály, tagy, EPG, DVR ----
+	# ---- metadata: channels, tags, EPG, DVR ----
 	def fetch_metadata(self, with_epg=False, timeout=None, epg_max_days=2,
 	                   channels_only=False):
-		"""Načíta kanály, tagy, (voliteľne EPG) a DVR cez async metadata.
-		Vráti dict: {'channels': [...], 'tags': [...], 'events': [...], 'dvr': [...]}
+		"""Loads channels, tags, (optionally EPG) and DVR via async metadata.
+		Returns a dict: {'channels': [...], 'tags': [...], 'events': [...], 'dvr': [...]}
 
-		POZOR: pri EPG nesmieme skončiť na initialSyncCompleted — EPG eventy
-		(eventAdd) chodia AŽ ZA ním ako async prúd. Preto pri with_epg
-		čítame ďalej kým chodia eventy (s krátkym idle timeoutom), inak
-		dostaneme 0 alebo neúplný EPG.
+		CAUTION: with EPG we must not stop at initialSyncCompleted - the EPG events
+		(eventAdd) come AFTER it as an async stream. So with with_epg we keep reading
+		while events come (with a short idle timeout), otherwise we get 0 or an
+		incomplete EPG.
 
-		epg_max_days obmedzí EPG na N dní dopredu (server inak drží CELÝ
-		EPG buffer v RAM). 0 = bez limitu.
+		epg_max_days limits the EPG to N days ahead (otherwise the server keeps the
+		WHOLE EPG buffer in RAM). 0 = no limit.
 
-		channels_only=True: rýchla cesta pre streamovanie — skonči hneď
-		ako máme kanály+tagy (pred DVR dumpom). Použiť keď potrebujeme len
-		zoznam kanálov (stream URL), nie archív/EPG.
+		channels_only=True: fast path for streaming - stop as soon as we have
+		channels+tags (before the DVR dump). Use when only the channel list (stream
+		URL) is needed, not the archive/EPG.
 		"""
 		if timeout is None:
-			# EPG fetch potrebuje viac času: server posiela najprv celý
-			# DVR dump (8000+) a potom 16000+ EPG eventov. 45s nestačilo.
+			# the EPG fetch needs more time: the server first sends the whole DVR dump
+			# (8000+) and then 16000+ EPG events. 45s wasn't enough.
 			timeout = 120 if with_epg else 45
 		args = {'epg': 1 if with_epg else 0}
 		if with_epg and epg_max_days:
-			# epgMaxTime = absolútny čas (epoch) do ktorého chceme EPG
+			# epgMaxTime = absolute time (epoch) up to which we want the EPG
 			args['epgMaxTime'] = int(time.time()) + epg_max_days * 86400
 		self._send('enableAsyncMetadata', args, with_seq=False)
 		channels = []; tags = []; events = []; dvr = []
@@ -247,15 +246,15 @@ class HTSPClient(object):
 		last_event = start
 		try:
 			while True:
-				# globálny strop
+				# global cap
 				if time.time() - start > timeout:
 					break
-				# RÝCHLA CESTA: keď chceme len kanály (pre streamovanie),
-				# skonči hneď ako máme kanály a začnú chodiť DVR záznamy —
-				# HTSP posiela kanály+tagy PRED DVR dumpom (8000+ = 30s).
+				# FAST PATH: when only the channels are wanted (for streaming), stop as
+				# soon as we have the channels and the DVR records start to come - HTSP
+				# sends channels+tags BEFORE the DVR dump (8000+ = 30s).
 				if channels_only and channels and dvr:
 					break
-				# po sync a bez EPG končíme hneď; s EPG čakáme na idle
+				# after the sync and without EPG we stop right away; with EPG we wait for idle
 				if sync_done:
 					if not with_epg:
 						break
@@ -278,16 +277,16 @@ class HTSPClient(object):
 				elif meth == 'initialSyncCompleted':
 					sync_done = True
 		finally:
-			# DÔLEŽITÉ pre RAM servera: vypni async metadata aby server
-			# prestal držať/posielať EPG buffer pre toto spojenie.
+			# IMPORTANT for the server RAM: disable async metadata so the server
+			# stops holding/sending the EPG buffer for this connection.
 			try:
 				self._send('disableAsyncMetadata', {}, with_seq=False)
 			except Exception:
 				pass
-		self._log('metadata (epg=%s): %d kanálov, %d tagov, %d EPG, %d DVR%s' % (
-			'ÁNO' if with_epg else 'nie',
+		self._log('metadata (epg=%s): %d channels, %d tags, %d EPG, %d DVR%s' % (
+			'yes' if with_epg else 'no',
 			len(channels), len(tags), len(events), len(dvr),
-			'' if sync_done else ' (NEDOKONČENÝ sync!)'))
+			'' if sync_done else ' (sync NOT finished!)'))
 		return {'channels': channels, 'tags': tags, 'events': events,
 		        'dvr': dvr, '_sync_done': sync_done}
 

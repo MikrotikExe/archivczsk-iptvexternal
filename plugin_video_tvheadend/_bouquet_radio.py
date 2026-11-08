@@ -4,10 +4,9 @@ import re
 
 
 class BouquetRadioMixin(object):
-	"""Radio-bouquet manazment pre TvheadendBouquetXmlEpgGenerator:
-	zabezpecenie/cistenie radio bouquetov, oprava nazvov suborov, presun z TV.
-	Vynate z bouquet.py v 0.90.0 (refaktor, bez zmeny spravania).
-	Zavisi na _read_lines/_write_lines/get_setting/_log (BouquetCommonMixin, cez MRO)."""
+	"""Radio bouquet management for TvheadendBouquetXmlEpgGenerator:
+	ensuring/cleaning the radio bouquets, fixing file names, moving from TV.
+	Depends on _read_lines/_write_lines/get_setting/_log (BouquetCommonMixin, via MRO)."""
 
 	def _ensure_bouquets_radio_has(self, bouquet_filename):
 		base = "/etc/enigma2"
@@ -62,12 +61,11 @@ class BouquetRadioMixin(object):
 				self._log("Removed radio bouquet(s) from bouquets.tv: %s" % (", ".join(bouquet_filenames)))
 
 	def _fix_radio_bouquet_filenames(self):
-		# FIX 0.58.5 (audit, Juraj): pridaný entry/exit logging a count tracking
-		# pre diagnostiku. Predtým funkcia bežala silently a keď zlyhala (napr.
-		# rename race, IOError, alebo permission issue na /etc/enigma2) výnimka
-		# bola zachytená vyššie v `_post()` cez `try/except: pass` čo viedlo
-		# k tomu že userbouquet.tvheadend_radio.tv zostal v bouquets.tv namiesto
-		# byť presunutý do bouquets.radio. Bez logu sa to nedalo identifikovať.
+		# entry/exit logging and count tracking for diagnostics. Without it the
+		# function ran silently and when it failed (e.g. a rename race, IOError or
+		# a permission issue on /etc/enigma2) the exception was caught higher in
+		# `_post()` via `try/except: pass`, which left userbouquet.tvheadend_radio.tv
+		# in bouquets.tv instead of being moved to bouquets.radio.
 		if not self.get_setting("enable_userbouquet_radio"):
 			self._log("_fix_radio_bouquet_filenames: skipped (enable_userbouquet_radio=False)")
 			return
@@ -164,12 +162,12 @@ class BouquetRadioMixin(object):
 		          % (len(renamed_to), len(remove_from_tv)))
 
 	def _cleanup_orphaned_radio_bouquets(self):
-		# FIX 0.58.6 (audit, Juraj): pri vypnutí enable_userbouquet framework
-		# zmaže iba `userbouquet.<prefix>.tv` súbory (podľa `userbouquet_file_name`).
-		# Tvheadend Radio userbouquet má extension `.radio` (po
-		# _fix_radio_bouquet_filenames rename), takže framework ho nezachytí.
-		# Táto metóda doupracuje: zmaže orphaned .radio súbory pre prefix
-		# 'tvheadend' a odstráni ich referencie z bouquets.radio.
+		# when enable_userbouquet is switched off the framework deletes only the
+		# `userbouquet.<prefix>.tv` files (by `userbouquet_file_name`). The Tvheadend
+		# radio userbouquet has the `.radio` extension (after the
+		# _fix_radio_bouquet_filenames rename), so the framework doesn't catch it.
+		# This method finishes the job: deletes the orphaned .radio files of the
+		# 'tvheadend' prefix and removes their references from bouquets.radio.
 		base = "/etc/enigma2"
 		try:
 			files = os.listdir(base)
@@ -184,8 +182,8 @@ class BouquetRadioMixin(object):
 				continue
 			if not fn.endswith(".radio"):
 				continue
-			# Bezpečnostná kontrola: maž iba tvheadend bouquety, nie napr.
-			# m3u_iptv.radio (z e2m3u2bouquet) alebo favourites.radio.
+			# safety check: delete only tvheadend bouquets, not e.g.
+			# m3u_iptv.radio (from e2m3u2bouquet) or favourites.radio.
 			if "tvheadend" not in lfn:
 				continue
 
@@ -197,7 +195,7 @@ class BouquetRadioMixin(object):
 			except Exception as e:
 				self._log("_cleanup_orphaned_radio_bouquets: cannot remove %s: %s" % (fn, e))
 
-		# Odstrániť referencie z bouquets.radio
+		# remove the references from bouquets.radio
 		if removed_files:
 			br = os.path.join(base, "bouquets.radio")
 			lines = self._read_lines(br)

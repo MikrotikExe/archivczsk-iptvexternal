@@ -96,10 +96,10 @@ class TvhAuthTokenClient(object):
 		return self._base
 
 	def _url_with_creds(self, url):
-		"""FIX 1.0.0: doplní `auth=<token>` do URL (rovnaké rozhranie ako
-		Tvheadend._url_with_creds v plugin.video.tvheadend, ktoré vkladá
-		user:pass@). Používa derive_tvh_xmltv_url() — bez tohto vracala
-		neautentifikovanú /xmltv/channels URL a TVH odpovedal 401/403."""
+		"""Adds `auth=<token>` to the URL (the same interface as
+		Tvheadend._url_with_creds in plugin.video.tvheadend, which inserts
+		user:pass@). Uses derive_tvh_xmltv_url() - without it an unauthenticated
+		/xmltv/channels URL was returned and TVH answered 401/403."""
 		if not url or not self._token:
 			return url
 		if 'auth=' in url or 'ticket=' in url:

@@ -14,10 +14,9 @@ except Exception:
 
 
 class TvhStreamUrlMixin(object):
-	"""Stavba stream URL (live/DVR) pre triedu Tvheadend.
-	Vynate z tvheadend.py v 0.90.0 (refaktor, bez zmeny spravania).
-	Pouziva class-level konstanty STREAM_*_ENDPOINT/PREFER_CHANNEL_STREAM/
-	USE_TITLE_PARAM, self._url (core) a self.is_htsp_mode (HTSP mixin) cez MRO."""
+	"""Building of the stream URLs (live/DVR) for the Tvheadend class.
+	Uses the class-level constants STREAM_*_ENDPOINT/PREFER_CHANNEL_STREAM/
+	USE_TITLE_PARAM, self._url (core) and self.is_htsp_mode (HTSP mixin) via MRO."""
 
 	def _url_with_creds(self, full_url):
 		user = (self.cp.get_setting('username') or '').strip()
@@ -46,7 +45,7 @@ class TvhStreamUrlMixin(object):
 
 	def make_live_stream_url(self, channel_uuid=None, service_uuid=None, channel_title=None):
 		profile = (self.cp.get_setting('profile') or 'pass').strip()
-		# 1.0.2: vlastny nazov profilu ma prednost pred pevnym zoznamom
+		# a custom profile name takes precedence over the fixed list
 		try:
 			custom = (self.cp.get_setting('profile_custom') or '').strip()
 		except Exception:
@@ -54,10 +53,10 @@ class TvhStreamUrlMixin(object):
 		if custom:
 			profile = custom
 
-		# HTSP mód: stream ide PRIAMO cez TVH HTTP endpoint (ako 9981 mód) —
-		# žiadny vlastný proxy/remux cez 18888 (ten player odmietal). HTSP
-		# channel_uuid je číselné channelId, ktoré endpoint stream/channelid/
-		# berie priamo. TVH pošle hotový TS (vrátane descramblingu).
+		# HTSP mode: the stream goes DIRECTLY through the TVH HTTP endpoint (like the
+		# 9981 mode) - no own proxy/remux via 18888 (the player refused it). The HTSP
+		# channel_uuid is the numeric channelId, which the stream/channelid/ endpoint
+		# takes directly. TVH sends a ready TS (descrambled).
 		if self.is_htsp_mode() and channel_uuid:
 			return self._build_stream_url(
 				self.STREAM_CHID_ENDPOINT % channel_uuid,
@@ -84,8 +83,8 @@ class TvhStreamUrlMixin(object):
 	def make_dvr_url(self, entry_url_field):
 		if not entry_url_field:
 			return None
-		# HTSP mód: marker 'htsp_dvr:<idStr>' -> PRIAMA TVH HTTP URL
-		# (dvrfile/<idStr>), rovnako ako 9981 mód. Žiadny proxy cez 18888.
+		# HTSP mode: marker 'htsp_dvr:<idStr>' -> DIRECT TVH HTTP URL
+		# (dvrfile/<idStr>), like the 9981 mode. No proxy via 18888.
 		if isinstance(entry_url_field, str) and entry_url_field.startswith('htsp_dvr:'):
 			id_str = entry_url_field.split(':', 1)[1]  # hex idStr
 			return self._url_with_creds(self._url('dvrfile/%s' % id_str))

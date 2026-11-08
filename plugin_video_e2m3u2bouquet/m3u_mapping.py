@@ -11,7 +11,7 @@ Example mapping XML:
       <category name="Adult" enabled="false"/>
     </categories>
     <channels>
-      <channel name="Markiza HD" nameOverride="Markíza"
+      <channel name="Channel HD" nameOverride="Channel"
                enabled="true" category="News"
                categoryOverride="Slovak"/>
     </channels>
@@ -19,8 +19,8 @@ Example mapping XML:
 
 Supported channel attributes: name, nameOverride, enabled, category,
 categoryOverride. Other e2m3u2bouquet attributes (tvg-id, serviceRef,
-clearStreamUrl) boli odstránené v audite — ich efekty sa nikdy nečítali
-v bouquet writeri, takže boli reálne no-op.
+clearStreamUrl) were removed - their effects were never read by the
+bouquet writer, so they were effectively a no-op.
 
 The file is searched in:
   /etc/enigma2/m3u-sort-override.xml    (custom path also allowed)
@@ -163,17 +163,3 @@ class M3UMappingOverride(object):
 			channel['group'] = rule['category_override']
 
 		return True
-
-
-# -------------------------------------------------
-# Smoke test
-# -------------------------------------------------
-if __name__ == '__main__':
-	import sys
-	if len(sys.argv) < 2:
-		print('Usage: m3u_mapping.py <override.xml>')
-		sys.exit(1)
-	m = M3UMappingOverride(path=sys.argv[1], log=print)
-	m.load()
-	print('Categories rules:', m._cat_rules)
-	print('Total channel rules:', len(m._chan_rules))

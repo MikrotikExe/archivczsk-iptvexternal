@@ -56,10 +56,9 @@ DEFAULT_BOUQUET_DIR = '/etc/enigma2'
 DEFAULT_PICON_DIR = '/usr/share/enigma2/picon'
 DEFAULT_EPGIMPORT_DIR = '/etc/epgimport'
 
-# FIX 0.1.3: Radio category detection. Channels v týchto kategóriách
-# (case-insensitive contains match) idú do `userbouquet.<prefix>.radio`
-# namiesto `userbouquet.<prefix>.tv`. Enigma2 ich potom zobrazí len pod
-# Radio button-om, nie TV button-om.
+# Radio category detection. Channels in these categories (case-insensitive contains
+# match) go to `userbouquet.<prefix>.radio` instead of `userbouquet.<prefix>.tv`,
+# so Enigma2 shows them under the Radio button only, not under TV.
 _RADIO_CATEGORY_KEYWORDS = (
 	'rádia', 'rádiá', 'radia', 'radio', 'rádio', 'rozhlas', 'rozhlasy',
 )
@@ -73,40 +72,36 @@ def _is_radio_category(category_name):
 	return any(k in n for k in _RADIO_CATEGORY_KEYWORDS)
 
 
-# FIX 0.48f: prefix názvu súboru M3U userbouquetu — predtým configurable
-# setting `m3u_bouquet_prefix`, teraz hardcoded. UI tým zostáva čistejšie
-# (prefix bol pre 100% userov irelevantný — Enigma2 ho nikdy nezobrazuje,
-# je len súčasť názvu súboru na disku). Pre power-users ktorí by chceli
-# custom prefix: zmeniť túto konštantu v zdrojáku.
+# File name prefix of the M3U userbouquet - hardcoded on purpose, Enigma2 never shows it
+# (it is only part of the file name on disk). Power users can change the constant here.
 M3U_BOUQUET_PREFIX = 'm3u_iptv'
 
-# FIX 1.0.0: index zdrojov piconov (data dir): picon meno -> tvg-logo URL.
-# Keď sa kanálu zmení logo, picon sa stiahne znova aj keď súbor už existuje
-# (predtým "existuje = preskoč"). Sťahovanie beží v malom poole vlákien.
+# Index of picon sources (data dir): picon name -> tvg-logo URL. When a channel's logo
+# changes, the picon is downloaded again even if the file exists. Downloads run in a
+# small thread pool.
 _PICON_SOURCES_FILE = 'm3u_picon_sources.json'
 _PICON_WORKERS = 4
 _PICON_UA = 'Mozilla/5.0 (Enigma2) M3UProvider/1.0'
 
 
-# FIX 0.48h: build_url_to_sref_from_bouquet — pomocný parser pre existujúci
-# userbouquet.<prefix>.tv. Vracia {decoded_url: [short_service_ref_with_colon, ...]}.
+# build_url_to_sref_from_bouquet - helper parser of the existing userbouquet.<prefix>.tv.
+# Returns {decoded_url: [short_service_ref_with_colon, ...]}.
 #
-# Použité v M3URefreshManager.inject_epg_only(), ktorý NEVYTVÁRA nový bouquet
-# (to robí len full refresh) — potrebuje teda namapovať live channels späť na
-# service refs zapísané pri minulom bouquet refresh-i, aby ich vedel naviazať
-# na XMLTV programmy v eEPGCache.
+# Used by M3URefreshManager.inject_epg_only(), which does NOT write a new bouquet (only a
+# full refresh does) - it has to map the live channels back to the service refs written
+# by the last bouquet refresh, to bind them to the XMLTV programmes in eEPGCache.
 #
-# FIX 1.0.0: jedna URL môže byť v bouquete viackrát (ten istý kanál vo
-# viacerých kategóriách = rôzne TSID/ONID), preto zoznam refov, nie jeden.
+# One URL may appear in the bouquet several times (the same channel in several
+# categories = different TSID/ONID), hence a list of refs, not a single one.
 def build_url_to_sref_from_bouquet(bouquet_path):
-	"""Parsuje existujúci userbouquet.<prefix>.tv. Vráti dict
+	"""Parses the existing userbouquet.<prefix>.tv. Returns a dict
 	{decoded_stream_url: [short_service_ref_with_trailing_colon, ...]}.
 
-	Vynechá kategoriálne markery (1:64:...). Vráti {} ak súbor neexistuje
-	alebo nemá žiadne stream entries.
+	Skips category markers (1:64:...). Returns {} when the file doesn't exist
+	or has no stream entries.
 
-	Short sref formát: '1:0:1:sid:tsid:onid:0:0:0:0:' — taký aký očakáva
-	eEPGCache.importEvent() (prvých 10 polí + trailing ':').
+	Short sref format: '1:0:1:sid:tsid:onid:0:0:0:0:' - as expected by
+	eEPGCache.importEvent() (first 10 fields + trailing ':').
 	"""
 	out = {}
 	if not bouquet_path or not os.path.isfile(bouquet_path):
@@ -118,13 +113,13 @@ def build_url_to_sref_from_bouquet(bouquet_path):
 					continue
 				sref_full = line[len('#SERVICE '):].strip()
 				parts = sref_full.split(':')
-				# Markery nemajú stream URL — skip
+				# markers have no stream URL - skip
 				if len(parts) < 11:
 					continue
 				if parts[1] == '64':  # marker type
 					continue
-				# Polia 0..9 = standard service ref, pole 10 = encoded URL,
-				# pole 11+ = názov kanála (môže obsahovať ':').
+				# fields 0..9 = standard service ref, field 10 = encoded URL,
+				# field 11+ = channel name (may contain ':').
 				short_sref = ':'.join(parts[:10]) + ':'
 				url_encoded = parts[10]
 				if not url_encoded:
@@ -138,7 +133,7 @@ def build_url_to_sref_from_bouquet(bouquet_path):
 					if short_sref not in refs:
 						refs.append(short_sref)
 	except Exception:
-		# pri akejkoľvek chybe nech vráti čo má, alebo prázdne
+		# on any error return what we have, or empty
 		pass
 	return out
 
@@ -179,13 +174,13 @@ def _e2_url_encode(url):
 	'?', '&', '=' are encoded for parity with e2m3u2bouquet output
 	(its bouquets are proven to work with DVB-subtitle path).
 
-	FIX 1.0.0: na Py2 urllib.quote() padá na unicode s ne-ASCII znakmi
-	(KeyError) — najprv zakódovať do UTF-8 bajtov.
+	On Py2 urllib.quote() fails on unicode with non-ASCII characters
+	(KeyError) - encode to UTF-8 bytes first.
 	"""
 	if _PY2 and not isinstance(url, bytes):
 		url = url.encode('utf-8')
-	# safe= musí byť natívny str — s unicode_literals by na Py2 bol unicode
-	# a urllib.quote robí bytes.rstrip(unicode) -> UnicodeDecodeError
+	# safe= must be a native str - with unicode_literals it would be unicode on Py2
+	# and urllib.quote does bytes.rstrip(unicode) -> UnicodeDecodeError
 	quoted = urlquote(url, safe=str('/'))
 	if _PY2 and isinstance(quoted, bytes):
 		quoted = quoted.decode('ascii')
@@ -193,26 +188,25 @@ def _e2_url_encode(url):
 
 
 def _picon_name_from_fields(stype, sid_hex, tsid_hex, onid_hex):
-	"""Meno picon súboru pre service ref polia = PRESNÉ meno refu z bouquetu
-	(<typ>_0_1_<SID>_<TSID>_<ONID>_0_0_0_0.png), vrátane typu prehrávača.
+	"""Picon file name for the service ref fields = the EXACT ref name from the bouquet
+	(<type>_0_1_<SID>_<TSID>_<ONID>_0_0_0_0.png), including the player type.
 
-	FIX 1.0.0 (test Juraj, OpenATV): prvý návrh normalizoval typ na 1
-	(`1_0_1_...`). To funguje pre Tvheadend doplnok (namespace 7070000),
-	ale NIE pre M3U refy s namespace 0: OpenATV getPiconName najprv skúsi
-	presné meno, potom — keď namespace nekončí na "0000" — nahradí ho
-	("0" -> "0000") a AŽ POTOM skúša typ 1, teda hľadá
-	`1_0_1_<SID>_<TSID>_<ONID>_0000_0_0_0`, nikdy `..._0_0_0_0`. Presné meno
-	refu nájde OpenATV aj OpenPLi v prvom kroku. Pri zmene prehrávača
-	(iný typ) sa picony stiahnu nanovo pod novým menom; staré zmaže
-	wipe podľa vzoru (typ je v ňom ľubovoľný).
+	The type is deliberately NOT normalised to 1: that works for the Tvheadend addon
+	(namespace 7070000), but NOT for M3U refs with namespace 0 - OpenATV getPiconName
+	first tries the exact name, then - when the namespace doesn't end with "0000" -
+	replaces it ("0" -> "0000") and only THEN tries type 1, so it looks for
+	`1_0_1_<SID>_<TSID>_<ONID>_0000_0_0_0`, never `..._0_0_0_0`. The exact ref name is
+	found by OpenATV and OpenPLi in the first step. When the player (type) changes, the
+	picons are downloaded again under the new name; the old ones are removed by the
+	pattern based wipe (the type in it is arbitrary).
 	"""
 	return '{}_0_1_{}_{}_{}_0_0_0_0.png'.format(stype or '1', sid_hex, tsid_hex, onid_hex)
 
 
 def _picon_name_re_for_pairs(pairs):
-	"""Regex na picon súbory tohto doplnku pre dané (TSID, ONID) páry:
-	<typ>_0_<stype>_<SID>_<TSID>_<ONID>_0_0_0_0.png. Typ môže byť 1 aj
-	legacy 4097/5001/5002 z verzií pred normalizáciou (0.2.1 a staršie)."""
+	"""Regex for this addon's picon files for the given (TSID, ONID) pairs:
+	<type>_0_<stype>_<SID>_<TSID>_<ONID>_0_0_0_0.png. The type may be 1 or a
+	legacy 4097/5001/5002 from versions before the normalisation."""
 	tails = []
 	for pair in pairs or ():
 		try:
@@ -259,13 +253,13 @@ def _picon_sources_save(d, log=None):
 
 
 def wipe_m3u_picons(picon_dir, pairs, log=None):
-	"""Zmaže VŠETKY picony patriace tomuto doplnku — každý
-	`*_<TSID>_<ONID>_0_0_0_0.png` pre dané (TSID, ONID) páry kategórií —
-	plus index zdrojov. Picony iných doplnkov/satelitné ostávajú
-	(ich TSID/ONID nie sú v zozname). Vráti počet zmazaných súborov.
+	"""Deletes ALL picons belonging to this addon - every
+	`*_<TSID>_<ONID>_0_0_0_0.png` for the given (TSID, ONID) category pairs -
+	plus the source index. Picons of other addons / satellite stay (their
+	TSID/ONID aren't in the list). Returns the number of deleted files.
 
-	`pairs` = páry kategórií aktuálneho playlistu + páry zapamätané
-	v m3u_sids.json (aj kategórie, ktoré už v playliste nie sú).
+	`pairs` = pairs of the categories of the current playlist + pairs remembered
+	in m3u_sids.json (categories no longer in the playlist too).
 	"""
 	log = log or (lambda *a, **k: None)
 	rx = _picon_name_re_for_pairs(pairs)
@@ -302,11 +296,11 @@ def _ns_for_category(category_name):
 	Deterministic TSID + ONID from category name.
 	Stable across refreshes => stable picon naming.
 
-	Vracia UPPERCASE hex BEZ leading zeros. Enigma2 normalizuje service
-	ref pri internej reprezentácii a odstráni leading zeros z hex polí
-	(napr. `08D0` -> `8D0`). Bouquet entry musí zodpovedať tomu čo Enigma2
-	interne vidí, inak picon filename (postavený z rovnakého hash) nesedí
-	s tým, čo Enigma2 hľadá v searchPath.
+	Returns UPPERCASE hex WITHOUT leading zeros. Enigma2 normalises the service
+	ref in its internal representation and strips leading zeros from the hex fields
+	(e.g. `08D0` -> `8D0`). The bouquet entry must match what Enigma2 sees internally,
+	otherwise the picon file name (built from the same hash) doesn't match what
+	Enigma2 looks for in the searchPath.
 	"""
 	h = hashlib.md5(category_name.encode('utf-8')).hexdigest()
 	# int -> 'X' format strips leading zeros (e.g. '08d0' -> '8D0')
@@ -334,26 +328,25 @@ class M3UBouquetWriter(object):
 		    sid_map                 (StableSidMap, optional, tests)
 		translate: callable(msgid) -> localised string (framework `_`)
 
-		Note: `epgimport_dir`, `write_epgimport`, `epg_source_url`,
-		`epg_source_description` keys boli odstránené v audite — write
-		path do /etc/epgimport/ nahradila direct injection cez
-		m3u_epg_injector. Cleanup ale ešte tieto súbory vie zmazať pre
-		legacy inštalácie (cez `cleanup_m3u_bouquet()`).
+		Note: the `epgimport_dir`, `write_epgimport`, `epg_source_url` and
+		`epg_source_description` keys were removed - writing to /etc/epgimport/ was
+		replaced by direct injection via m3u_epg_injector. Cleanup can still delete
+		those files for legacy installations (via `cleanup_m3u_bouquet()`).
 		"""
 		self.provider = provider
 		self.s = settings
 		self.log = log or (lambda *a, **k: None)
-		# FIX 1.0.0: prekladová funkcia pre názov radio bouquetu
+		# translation function for the radio bouquet name
 		self._ = translate or (lambda s: s)
-		# FIX 1.0.0: perzistentná SID mapa (viď m3u_sids.py). Test môže
-		# poslať vlastnú inštanciu cez settings['sid_map'].
-		# (nie `or None` — prázdna mapa má len()==0 a bola by falsy)
+		# persistent SID map (see m3u_sids.py). A test may pass its own instance
+		# via settings['sid_map'].
+		# (not `or None` - an empty map has len()==0 and would be falsy)
 		self.sid_map = settings.get('sid_map')
 		if self.sid_map is not None and not isinstance(self.sid_map, StableSidMap):
 			self.sid_map = None
-		# jednorazový plný reset piconov po vzniku SID mapy (viď write_bouquet)
+		# one-time full picon reset after the SID map was created (see write_bouquet)
 		self._picon_wipe_pending = False
-		# (TSID, ONID) páry kategórií aktuálneho playlistu
+		# (TSID, ONID) pairs of the categories of the current playlist
 		self._category_pairs = []
 
 	def _get_sid_map(self):
@@ -365,7 +358,7 @@ class M3UBouquetWriter(object):
 
 	def _build_service_ref(self, sid, channel, category_name):
 		stype = str(self.s.get('service_type', '1')).strip() or '1'
-		sid_hex = format(sid, 'X')   # UPPERCASE hex (zhodne s framework)
+		sid_hex = format(sid, 'X')   # UPPERCASE hex (same as the framework)
 		tsid_hex, onid_hex = _ns_for_category(category_name)
 
 		# Build URL for stream. If channel has custom headers (User-Agent
@@ -398,9 +391,9 @@ class M3UBouquetWriter(object):
 	# ------------------ Bouquet file ------------------
 
 	def write_bouquet(self):
-		# FIX 0.48f: bouquet_prefix sa už nečíta zo settings (UI cleanup) —
-		# vždy hardcoded constant M3U_BOUQUET_PREFIX. self.s.get(...) ostáva
-		# pre prípad že caller explicitne pošle override, inak fallback.
+		# bouquet_prefix isn't read from the settings any more - always the constant
+		# M3U_BOUQUET_PREFIX. self.s.get(...) stays in case a caller passes an explicit
+		# override, otherwise the fallback.
 		prefix = self.s.get('bouquet_prefix') or M3U_BOUQUET_PREFIX
 		prefix = _safe_filename(prefix)
 		display_name = (self.s.get('bouquet_display_name')
@@ -417,7 +410,7 @@ class M3UBouquetWriter(object):
 		radio_filename = 'userbouquet.{}.radio'.format(prefix)
 		tv_path = os.path.join(bouquet_dir, tv_filename)
 		radio_path = os.path.join(bouquet_dir, radio_filename)
-		# FIX 1.0.0: prípona cez prekladovú funkciu (msgid "Radio")
+		# suffix via the translation function (msgid "Radio")
 		radio_display = display_name + ' ' + self._('Radio')
 
 		tv_lines = ['#NAME {}'.format(display_name)]
@@ -426,10 +419,10 @@ class M3UBouquetWriter(object):
 		tv_count = 0
 		radio_count = 0
 
-		# FIX 1.0.0: stabilné SID z perzistentnej mapy (m3u_sids.py).
-		# Poradové číslo kanála (doterajšia schéma SID = globálny index cez
-		# všetky kategórie v poradí playlistu) slúži už len ako seed pri
-		# prvom vytvorení mapy, aby existujúce inštalácie zachovali refy.
+		# stable SID from the persistent map (m3u_sids.py). The channel's sequence
+		# number (the former scheme: SID = global index over all categories in playlist
+		# order) now serves only as a seed when the map is created for the first time,
+		# so existing installations keep their refs.
 		sid_map = self._get_sid_map()
 		seeding_now = sid_map.seeded
 		all_channels = self.provider.get_all_channels()
@@ -452,9 +445,9 @@ class M3UBouquetWriter(object):
 				self._category_pairs.append((tsid_hex, onid_hex))
 			sid_map.remember_category(tsid_hex, onid_hex)
 
-			# FIX 1.0.0: radio = názov kategórie (heuristika) ALEBO atribút
-			# radio="true" v #EXTINF kanála. Kategória sa môže rozdeliť:
-			# rádiá do .radio, ostatné do .tv — každá časť s vlastným markerom.
+			# radio = category name (heuristic) OR the radio="true" attribute of the
+			# channel's #EXTINF. A category may split: radios into .radio, the rest
+			# into .tv - each part with its own marker.
 			cat_is_radio = enable_radio and _is_radio_category(cat)
 			groups = []   # [(is_radio, [channels...])]
 			if cat_is_radio:
@@ -476,7 +469,7 @@ class M3UBouquetWriter(object):
 					target.append('#DESCRIPTION ' + cat)
 
 				for ch in part:
-					# identita: URL primárne, tvg-id alias (viď m3u_sids.py)
+					# identity: URL first, tvg-id alias (see m3u_sids.py)
 					seed = seed_idx.get(id(ch), 1)
 					sid = sid_map.sid_for_channel(ch, shared_ids, seed_id=seed)
 					if sid is None:
@@ -490,17 +483,17 @@ class M3UBouquetWriter(object):
 					else:
 						tv_count += 1
 
-		# Mapa na disk EŠTE PRED zápisom bouquetu — keby sa neuložila,
-		# refy v bouquete by pri ďalšom refreshi mohli byť iné.
+		# the map goes to disk BEFORE the bouquet is written - if it didn't get saved,
+		# the refs in the bouquet could differ on the next refresh.
 		saved = sid_map.save()
 		if not saved:
 			self.log('[M3U] ERROR: SID map could not be saved to %s — service '
 			         'refs will NOT be stable across refreshes; check free '
 			         'space / permissions of the data dir' % sid_map.path)
 		elif seeding_now:
-			# Jednorazový plný reset piconov AŽ keď je mapa bezpečne na
-			# disku. Keby sa neuložila, každý refresh by znova "seedoval"
-			# a znova mazal picony — to nechceme.
+			# one-time full picon reset only when the map is safely on disk. If it
+			# didn't get saved, every refresh would "seed" again and delete the
+			# picons again - not wanted.
 			self._picon_wipe_pending = True
 			self.log('[M3U] SID map created (%d channels) — picons will be '
 			         're-downloaded once' % len(sid_map))
@@ -513,8 +506,8 @@ class M3UBouquetWriter(object):
 			self._ensure_bouquet_included(
 				bouquet_dir, tv_filename, display_name, is_radio=False)
 		else:
-			# FIX 1.0.0: prázdny TV bouquet nezapisovať ani neregistrovať
-			# (napr. playlist len s rádiami) — a odstrániť starý ak visí.
+			# an empty TV bouquet is neither written nor registered (e.g. a playlist
+			# with radios only) - and a stale one is removed.
 			if os.path.isfile(tv_path):
 				try:
 					os.remove(tv_path)
@@ -657,16 +650,16 @@ class M3UBouquetWriter(object):
 		"""
 		E2 picon naming convention (matches openatv/openpli):
 		Replace ':' with '_', take first 10 fields (drop URL+name).
-		Toto je Service Reference Pattern (SRP).
+		This is the Service Reference Pattern (SRP).
 
-		DÔLEŽITÉ: NEROBIŤ .lower() — Enigma2 `getPiconName` (OpenATV
-		`Picon.py`) hľadá súbor s rovnakým case ako je v service ref:
+		IMPORTANT: do NOT .lower() - Enigma2 `getPiconName` (OpenATV `Picon.py`)
+		looks for a file with the same case as in the service ref:
 		`fields = serviceName.split(":", 10)[:10]; "_".join(fields)`.
-		Service ref vždy obsahuje CAPS hex (`533B`, `3DD2`) — picon
-		filename musí mať tiež CAPS aby Enigma2 ho našla.
+		The service ref always contains CAPS hex (`533B`, `3DD2`) - the picon
+		file name must be CAPS too so that Enigma2 finds it.
 
-		FIX 1.0.0: meno = presný ref vrátane typu prehrávača (4097/5001/
-		5002/1) — viď _picon_name_from_fields, prečo sa NEnormalizuje na 1.
+		The name = the exact ref including the player type (4097/5001/5002/1) -
+		see _picon_name_from_fields for why it is NOT normalised to 1.
 		"""
 		fields = service_ref.split(':')
 		# Service ref structure: type:flags:stype:sid:tsid:onid:ns:p1:p2:p3:url:name
@@ -675,7 +668,7 @@ class M3UBouquetWriter(object):
 		return _picon_name_from_fields(fields[0], fields[3], fields[4], fields[5])
 
 	def _known_category_pairs(self):
-		"""Páry (TSID, ONID) aktuálneho playlistu + zapamätané v SID mape."""
+		"""(TSID, ONID) pairs of the current playlist + those remembered in the SID map."""
 		pairs = list(self._category_pairs)
 		try:
 			for p in self._get_sid_map().category_pairs():
@@ -686,31 +679,30 @@ class M3UBouquetWriter(object):
 		return pairs
 
 	def wipe_picons(self):
-		"""Zmaže všetky picony tohto doplnku (viď wipe_m3u_picons) pre
-		kategórie aktuálneho playlistu aj kategórie zapamätané v SID mape.
-		Vráti počet zmazaných."""
+		"""Deletes all picons of this addon (see wipe_m3u_picons) for the categories
+		of the current playlist and the categories remembered in the SID map.
+		Returns the number of deleted files."""
 		picon_dir = self.s.get('picon_dir', DEFAULT_PICON_DIR)
 		return wipe_m3u_picons(picon_dir, self._known_category_pairs(),
 		                       log=self.log)
 
 	def download_picons(self):
-		"""Stiahne picony cez SRP-only (service reference) cestu.
+		"""Downloads picons via the SRP-only (service reference) path.
 
-		Skyjet PR #22 review #8: SNP cesta odstránená — picons sa ukladajú
-		LEN ako `<service_ref>.png` (napr. `4097_0_1_174_B366_1_0_0_0_0.png`),
-		nie ako `<channel_name_slug>.png` (napr. `beatv.png`). SNP cesta by
-		prepisovala picons iných providerov.
+		The SNP path was removed - picons are stored ONLY as `<service_ref>.png`
+		(e.g. `4097_0_1_174_B366_1_0_0_0_0.png`), not as `<channel_name_slug>.png`
+		(e.g. `beatv.png`). The SNP path would overwrite picons of other providers.
 
-		OpenATV/OpenPLI skiny default-uje hľadať picons SRP-first, SNP-fallback.
-		Pre M3U bouquet generovaný týmto plugin-om sú SRP picons dostatočné.
+		OpenATV/OpenPLi skins look for picons SRP-first, SNP-fallback by default.
+		For the M3U bouquet generated by this addon SRP picons are enough.
 
-		FIX 1.0.0:
-		  - existujúci súbor sa preskočí LEN ak index zdrojov
-		    (m3u_picon_sources.json) hovorí, že bol stiahnutý z tej istej
-		    tvg-logo URL — zmena loga u providera = stiahnuť znova
-		  - sťahovanie beží v poole _PICON_WORKERS vlákien
-		  - auth: tvg-logo URL už má auth token doplnený providerom
-		    (M3UProvider._auth_tvg_logos), rovnako ako doteraz
+		Details:
+		    - an existing file is skipped ONLY when the source index
+		        (m3u_picon_sources.json) says it was downloaded from the same
+		        tvg-logo URL - a logo change at the provider = download again
+		    - downloads run in a pool of _PICON_WORKERS threads
+		    - auth: the tvg-logo URL already has the auth token added by the provider
+		        (M3UProvider._auth_tvg_logos)
 		"""
 		if not bool(self.s.get('download_picons', True)):
 			return
@@ -803,7 +795,7 @@ class M3UBouquetWriter(object):
 			for t in threads:
 				t.join()
 
-		# vyhoď z indexu mená, ktoré už v bouquete nie sú
+		# drop names that are no longer in the bouquet from the index
 		for k in list(sources.keys()):
 			if k not in seen:
 				sources.pop(k, None)
@@ -816,24 +808,23 @@ class M3UBouquetWriter(object):
 
 	# ------------------ epgimport integration ------------------
 	#
-	# write_epgimport_files() bola odstránená (audit). m3u_manager.py
-	# v `settings` natvrdo nastavoval `'write_epgimport': False` od 0.48g
-	# (komentár: "Generation epgimport XML súborov je duplicitná s direct
-	# EPG injection ktorý robí to isté efektívnejšie"). Direct injection
-	# cez m3u_epg_injector + Enigma2 eEPGCache.importEvent() XMLTV programmy
-	# do EPG cache bez nutnosti externého epgimport pluginu.
+	# write_epgimport_files() was removed. m3u_manager.py always set
+	# `'write_epgimport': False` in `settings` - generating the epgimport XML files
+	# duplicated the direct EPG injection, which does the same more efficiently:
+	# m3u_epg_injector + Enigma2 eEPGCache.importEvent() puts the XMLTV programmes
+	# into the EPG cache without an external epgimport plugin.
 	#
-	# Pre legacy inštalácie ktoré majú /etc/epgimport/<prefix>.channels.xml
-	# alebo .sources.xml z minulých verzií zostáva `cleanup_m3u_bouquet()`
-	# nižšie — vie ich zmazať pri "Remove M3U bouquet" akcii v UI.
+	# For legacy installations that still have /etc/epgimport/<prefix>.channels.xml
+	# or .sources.xml from past versions, `cleanup_m3u_bouquet()` below can delete
+	# them on the "Remove M3U bouquet" action in the UI.
 
 	# ------------------ One-shot orchestration ------------------
 
 	def run(self):
 		"""Convenience: write bouquet + picons + reload Enigma2 in one call."""
 		self.write_bouquet()
-		# FIX 1.0.0: jednorazový plný reset piconov po vzniku SID mapy
-		# (write_bouquet nastaví príznak len keď sa mapa úspešne uložila)
+		# one-time full picon reset after the SID map was created
+		# (write_bouquet sets the flag only when the map was saved successfully)
 		if self._picon_wipe_pending:
 			self._picon_wipe_pending = False
 			if bool(self.s.get('download_picons', True)):
@@ -913,19 +904,19 @@ def cleanup_m3u_bouquet(bouquet_prefix=None,
 	Remove a previously generated M3U bouquet from the system. Idempotent —
 	safe to call even when nothing exists yet.
 
-	FIX 0.48f: bouquet_prefix default je teraz None — fallne na konštantu
-	M3U_BOUQUET_PREFIX. Caller môže poslať explicitný prefix ak chce
-	vyčistiť legacy bouquet s iným prefixom.
+	bouquet_prefix defaults to None - falls back to the constant M3U_BOUQUET_PREFIX.
+	The caller may pass an explicit prefix to clean up a legacy bouquet with
+	another prefix.
 
 	Steps:
 	  1. Strip our #SERVICE + following #DESCRIPTION lines from bouquets.tv
 	     AND bouquets.radio
 	  2. Delete /etc/enigma2/userbouquet.<prefix>.tv and .radio
 	  3. Delete /etc/epgimport/<prefix>.channels.xml and .sources.xml
-	  4. FIX 1.0.0: delete this addon's picons (podľa (TSID, ONID) párov
-	     kategórií zapamätaných v m3u_sids.json) + picon source index.
-	     SID mapa sa NEMAŽE — po opätovnom zapnutí exportu dostanú kanály
-	     tie isté refy (obľúbené/timery ostanú platné).
+	    4. Delete this addon's picons (by the (TSID, ONID) pairs of the categories
+	          remembered in m3u_sids.json) + the picon source index. The SID map is
+	          NOT deleted - after the export is enabled again the channels get the
+	          same refs (favourites/timers stay valid).
 	  5. Reload Enigma2 bouquet/service list (best effort)
 
 	Returns dict with stats {bouquets_tv_updated, bouquets_radio_updated,
@@ -1003,7 +994,7 @@ def cleanup_m3u_bouquet(bouquet_prefix=None,
 			except Exception as e:
 				log('[M3U-cleanup] Cannot delete %s: %s' % (p, e))
 
-	# ----- 4. Delete our picons (FIX 1.0.0) -----
+	# ----- 4. Delete our picons -----
 	try:
 		stats['picons_deleted'] = wipe_m3u_picons(
 			picon_dir, load_known_category_pairs(log=log), log=log)
@@ -1044,38 +1035,3 @@ def cleanup_m3u_bouquet(bouquet_prefix=None,
 			pass
 
 	return stats
-
-
-# -------------------------------------------------
-# Standalone smoke test
-# -------------------------------------------------
-if __name__ == '__main__':
-	import sys
-	from m3u_provider import M3UProvider
-
-	if len(sys.argv) < 2:
-		print('Usage: m3u_bouquet.py <m3u_url> [<epg_url>]')
-		sys.exit(1)
-
-	m3u_url = sys.argv[1]
-	epg_url = sys.argv[2] if len(sys.argv) > 2 else None
-
-	p = M3UProvider(m3u_url=m3u_url, epg_url=epg_url, log=print)
-	p.fetch_and_parse()
-
-	settings = {
-		'bouquet_prefix': 'm3u_iptv_test',
-		'bouquet_display_name': 'IPTV M3U Test',
-		'service_type': '1',
-		'add_category_markers': True,
-		'bouquet_dir': '/tmp/test_bouquet',
-		'picon_dir': '/tmp/test_picons',
-		'download_picons': False,  # set True to actually fetch logos
-	}
-	for d in (settings['bouquet_dir'], settings['picon_dir']):
-		if not os.path.exists(d):
-			os.makedirs(d)
-
-	w = M3UBouquetWriter(p, settings, log=print)
-	w.run()
-	print('Done. Inspect /tmp/test_bouquet/userbouquet.m3u_iptv_test.tv')

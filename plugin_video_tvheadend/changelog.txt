@@ -1,4 +1,13 @@
 Tvheadend plugin pre archivCZSK
+Verzia 1.1 (08.11.2026)
+================================================================
+- ikona doplnku sa zobrazuje aj na starších prijímačoch (VTi, Python 2.7)
+- zjednotený výber prehrávača: samostatná voľba „Prehrávač v doplnku“ je preč; prehrávač
+  sa vyberá v štandardnom „Používať prehrávač“, a keď je pre userbouquet zvolený DVB,
+  použije sa DVB (s titulkami) aj pre živé vysielanie z menu doplnku; archív ide vždy cez
+  „Používať prehrávač“, aby sa dalo pretáčať
+- úprava kódu (komentáre a logy v angličtine), bez zmeny funkcií
+
 Verzia 1.0.2 (27.09.2026)
 ================================================================
 

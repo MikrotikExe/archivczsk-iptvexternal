@@ -2,14 +2,14 @@
 
 
 class BouquetTagsMixin(object):
-	"""Tag/kategoria klasifikacia kanalov pre TvheadendBouquetXmlEpgGenerator:
-	mapovanie tag uuid->nazov+poradie, detekcia radia podla tagov, kategorie
-	kanala, poradie kategorii. Vynate z bouquet.py v 0.90.0 (refaktor).
-	Zavisi na self._tagmap/_taguuid_to_order/_tagnorm_to_order (init v hlavnej
-	triede) a na self._safe_int / self._normalize_tag_name (BouquetCommonMixin)."""
+	"""Tag/category classification of channels for TvheadendBouquetXmlEpgGenerator:
+	tag uuid->name+order mapping, radio detection by tags, channel categories,
+	category order. Depends on self._tagmap/_taguuid_to_order/_tagnorm_to_order
+	(initialised in the main class) and on self._safe_int / self._normalize_tag_name
+	(BouquetCommonMixin)."""
 
 	def _get_tag_uuid_to_name(self):
-		# ✅ if cache ready, return
+		# if the cache is ready, return
 		if self._tagmap is not None and self._taguuid_to_order is not None and self._tagnorm_to_order is not None:
 			return self._tagmap
 
@@ -78,7 +78,7 @@ class BouquetTagsMixin(object):
 		"""
 		Category order:
 		- based on TVH "index" (api/channeltag/grid)
-		- "Ostatné" always last
+		- "Other" always last
 		- fallback: big number
 		"""
 		if not cat_name:

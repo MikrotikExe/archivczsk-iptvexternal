@@ -10,7 +10,7 @@ import threading
 from ._paths import data_path
 from tools_archivczsk.contentprovider.exception import AddonErrorException
 
-# PIL je voliteľný – používa sa len na konverziu ikon
+# PIL is optional - used only for icon conversion
 try:
 	from PIL import Image as _PIL_Image
 	_PIL_OK = True
@@ -28,42 +28,35 @@ except ImportError:
 
 # --------------------------------------------------------------------------
 _PICON_TTL_DAYS = 7
-# FIX 0.48j: stamp v persistent data dir-u, nie v /tmp
+# stamp in the persistent data dir, not in /tmp
 _PICON_STAMP = data_path("tvh_picon.stamp")
 _PICON_MAX_WORKERS = 6
-# FIX 0.71.1: EARLY-ABORT proti OOM na slabých boxoch.
-# Ak server nemá ŽIADNE imagecache picony (napr. zle nakonfigurovaný TVH —
-# vracia 404 na všetko), starší kód preženie cez sieť všetkých N kanálov
-# (568+) hoci ani jeden neexistuje. Na boxe s ~300 MB RAM (Formuler F4 turbo)
-# to spolu s načítaním kanálov/EPG vyčerpá pamäť → kernel zabije enigma2
-# (SIGKILL, bez crash logu, tichý reboot GUI). A keďže reboot vyprázdni
-# in-memory 404 cache, cyklus sa opakuje pri každom uložení údajov.
-# Riešenie: keď príde _PICON_EARLY_ABORT_404 ×404 a 0 úspešných sťahovaní,
-# je jasné že server picony nemá → zrušíme zvyšok a označíme do 404 cache.
+# EARLY-ABORT against OOM on weak boxes.
+# When the server has NO imagecache picons at all (e.g. a misconfigured TVH
+# returning 404 for everything), the code would go over the network for all
+# channels although none exists. On a box with little RAM this, together with
+# loading channels/EPG, exhausts the memory -> the kernel kills enigma2.
+# Solution: when _PICON_EARLY_ABORT_404 x404 arrive and 0 successful downloads,
+# the server clearly has no picons -> cancel the rest and mark them in the 404 cache.
 _PICON_EARLY_ABORT_404 = 30
 _picon_worker_lock = threading.Lock()
 
-# FIX 1.0.0 (audit): `_picon_ready_event` odstránený. Jediný čakateľ bol
-# bouquet.refresh_userbouquet_start._post(), ktorý bol tiež odstránený
-# (volal neexistujúcu framework metódu). Event sa tak už len nastavoval
-# a nuloval, nikto ho nečítal.
 
-# FIX 0.48b: NEGATÍVNA CACHE pre 404 picony.
-# Problém: niektoré channels v TVH majú icon_public_url='imagecache/NNNN'
-# kde TVH samotný vracia 404 (broken upstream icon, lazy-load failed,
-# kanál nebol nedávno "dotknutý" v TVH webUI atď.). Plugin to skúšal
-# znova a znova pri každom login()/refresh-i a generoval log spam +
-# zbytočnú záťaž na TVH server.
-# Riešenie: zapamätáme si URL ktoré dali 404 a 1 hodinu ich nezačneme
-# znova ťahať. Po hodine sa skúsi raz (kanál sa medzitým mohol opraviť),
-# ak opäť 404 → ďalšia hodina tichá. Cache je modul-level, žije počas
-# behu pluginu (resp. do reštartu E2).
-_PICON_404_CACHE = {}     # url -> timestamp prvého 404
+# NEGATIVE CACHE for 404 picons.
+# Some TVH channels have icon_public_url='imagecache/NNNN'
+# for which TVH itself returns 404 (broken upstream icon, lazy-load failed,
+# etc.). Retrying them on every login()/refresh generated log spam and
+# unnecessary load on the TVH server.
+# URLs that returned 404 are not requested again for 1 hour. After an hour
+# one attempt is made (the channel may have been fixed meanwhile),
+# on another 404 -> another quiet hour. The cache is module-level and lives
+# while the plugin runs (i.e. until an E2 restart).
+_PICON_404_CACHE = {}     # url -> timestamp of the first 404
 _PICON_404_LOCK = threading.Lock()
-_PICON_404_TTL = 3600     # 1 hodina
+_PICON_404_TTL = 3600     # 1 hour
 
 def _picon_url_in_404_cache(url):
-	"""Je toto URL v negatívnej cache a ešte platné?"""
+	"""Is this URL in the negative cache and still valid?"""
 	if not url:
 		return False
 	with _PICON_404_LOCK:
@@ -72,36 +65,35 @@ def _picon_url_in_404_cache(url):
 			return False
 		now = int(time.time())
 		if (now - ts) >= _PICON_404_TTL:
-			# expirované — vymaž a daj možnosť znova skúsiť
+			# expired - delete and allow another attempt
 			_PICON_404_CACHE.pop(url, None)
 			return False
 		return True
 
 def _picon_mark_404(url):
-	"""Zaznamenaj že URL vrátilo 404."""
+	"""Records that the URL returned 404."""
 	if not url:
 		return
 	with _PICON_404_LOCK:
 		_PICON_404_CACHE[url] = int(time.time())
 
 def _picon_404_count():
-	"""Počet aktívne-cached 404 URL (pre status / diagnostiku)."""
+	"""Number of actively cached 404 URLs (for status / diagnostics)."""
 	with _PICON_404_LOCK:
 		return len(_PICON_404_CACHE)
 
 def _picon_404_clear():
-	"""Manuálne vyčisti 404 cache (užívateľské Settings menu)."""
+	"""Manually clears the 404 cache (user Settings menu)."""
 	with _PICON_404_LOCK:
 		_PICON_404_CACHE.clear()
 
 
 class TvhPiconMixin(object):
-	"""Picon/obrazky pre triedu Tvheadend: imagecache ID, lokalne cesty,
-	async sťahovanie do /tmp cache (worker + 404 negat. cache + early-abort),
-	stavba icon URL a download/konverzia obrazkov (PIL volitelne).
-	Vynate z tvheadend.py v 0.90.0 (refaktor, bez zmeny spravania).
-	Deleguje na _apply_auth_to_session/_timeout/_url (core), _url_with_creds
-	(STREAM mixin), get_channels (DATA mixin) cez MRO."""
+	"""Picons/images for the Tvheadend class: imagecache ID, local paths,
+	async download to the /tmp cache (worker + 404 negative cache + early-abort),
+	building icon URLs and image download/conversion (PIL optional).
+	Delegates to _apply_auth_to_session/_timeout/_url (core), _url_with_creds
+	(STREAM mixin), get_channels (DATA mixin) via MRO."""
 
 	def _sanitize_filename(self, s):
 		s = s or ''
@@ -109,7 +101,7 @@ class TvhPiconMixin(object):
 		return s[:80]
 
 	def _imagecache_id(self, icon_public_url):
-		"""Vráti čistý ID z imagecache/ID (bez prípony), alebo None."""
+		"""Returns the clean ID from imagecache/ID (without extension), or None."""
 		ipu = (icon_public_url or '').strip().lstrip('/')
 		if not ipu.startswith('imagecache/'):
 			return None
@@ -124,12 +116,12 @@ class TvhPiconMixin(object):
 
 	def _picon_local_path(self, icon_public_url):
 		"""
-		Vráti lokálnu cestu pre danú ikonku.
-		Pre imagecache/* hľadá existujúci súbor v .png aj .jpg variante.
+		Returns the local path for the given icon.
+		For imagecache/* looks for an existing file in the .png and .jpg variant.
 		"""
 		cid = self._imagecache_id(icon_public_url)
 		if cid:
-			# preferuj existujúci súbor (bez ohľadu na príponu)
+			# prefer an existing file (regardless of the extension)
 			for ext in ('.png', '.jpg'):
 				p = os.path.join(self._img_cache_dir, 'imagecache_%s%s' % (cid, ext))
 				try:
@@ -137,25 +129,24 @@ class TvhPiconMixin(object):
 						return p
 				except Exception:
 					pass
-			# default – PNG (bude konvertované ak PIL dostupný, inak uložené as-is)
+			# default - PNG (converted when PIL is available, otherwise saved as-is)
 			return os.path.join(self._img_cache_dir, 'imagecache_%s.png' % cid)
 		key = self._sanitize_filename((icon_public_url or '').replace('/', '_'))
 		return os.path.join(self._img_cache_dir, '%s.png' % (key or 'img'))
 
 	def init_picons_async(self):
 		"""
-		Spustí sťahovanie ikoniek na pozadí (daemon thread).
-		Volá sa z login() – nie z __init__ – aby neblokovala GUI pri štarte.
+		Starts the icon download in the background (daemon thread).
+		Called from login() - not from __init__ - so it doesn't block the GUI on start.
 		"""
 		t = threading.Thread(target=self._init_picons_worker)
 		t.daemon = True
 		t.start()
 
 	def _log_picon(self, msg):
-		"""FIX 0.57.0: log cez framework self.cp.log_info() ktorý ide do
-		/tmp/archivCZSK.log. Predtým bol print() ktorý nešiel (E2 stdout
-		nie je redirected na archivCZSK.log pre plugin code).
-		Sleduj cez: grep '\\[Tvheadend.picons\\]' /tmp/archivCZSK.log
+		"""Logs via the framework self.cp.log_info(), which goes to
+		/tmp/archivCZSK.log.
+		Follow with: grep '\\[Tvheadend.picons\\]' /tmp/archivCZSK.log
 		"""
 		try:
 			cp = getattr(self, 'cp', None)
@@ -165,7 +156,7 @@ class TvhPiconMixin(object):
 			pass
 
 	def _init_picons_worker(self):
-		# Zabráň paralelným behom – len jeden worker naraz
+		# Prevent parallel runs - only one worker at a time
 		if not _picon_worker_lock.acquire(False):
 			return
 		try:
@@ -196,7 +187,7 @@ class TvhPiconMixin(object):
 				except Exception:
 					pass
 
-			# Stamp je neplatný ak je picon adresár prázdny – napr. po reinstalácii
+			# The stamp is invalid when the picon dir is empty - e.g. after a reinstall
 			picon_dir_empty = True
 			for pd in ('/usr/share/enigma2/picon', '/media/hdd/picon', '/media/usb/picon'):
 				try:
@@ -207,8 +198,7 @@ class TvhPiconMixin(object):
 				except Exception:
 					pass
 
-			# Stamp pre kopírovanie – zmaž ak je picon adresár prázdny
-			# FIX 0.48j: persistent data dir
+			# Stamp for copying - delete when the picon dir is empty
 			_PICON_COPY_STAMP = data_path('tvh_picon_copy.stamp')
 			if picon_dir_empty:
 				try:
@@ -218,12 +208,11 @@ class TvhPiconMixin(object):
 				except Exception:
 					pass
 
-			# FIX 0.48: porovnaj počet cached súborov s počtom kanálov ktoré majú
-			# imagecache ikonu. Ak je expected významne väčšie ako have, znamená to:
-			#  a) TVH pridal nové kanály od posledného download-u
-			#  b) cached súbory boli manuálne zmazané z /tmp
-			# V oboch prípadoch ignoruj TTL stamp a spusti download — tým sa
-			# rieši "po pridaní nového kanála v TVH treba reštart pluginu".
+			# compare the number of cached files with the number of channels that have
+			# an imagecache icon. When expected is significantly bigger than have, it means:
+			#  a) TVH added new channels since the last download
+			#  b) cached files were deleted manually from /tmp
+			# In both cases ignore the TTL stamp and start the download.
 			channels_preview = None
 			try:
 				channels_preview = self.get_channels()
@@ -231,7 +220,7 @@ class TvhPiconMixin(object):
 				channels_preview = None
 
 			expected_count = 0
-			expected_404_known = 0  # FIX 0.48b: koľko z "expected" je v 404 cache
+			expected_404_known = 0  # how many of "expected" are in the 404 cache
 			if channels_preview is not None:
 				try:
 					for ch in channels_preview:
@@ -244,12 +233,12 @@ class TvhPiconMixin(object):
 					expected_count = 0
 					expected_404_known = 0
 
-			# FIX 0.48b: dosažiteľné expected = bez tých čo sú permanente 404.
-			# Bez tohto pri 116 broken-iconoch by sa "force download" triggroval
-			# pri každom login()-e do nekonečna.
+			# reachable expected = without the permanent 404s.
+			# Without this, broken icons would trigger the "force download"
+			# on every login() forever.
 			effective_expected = expected_count - expected_404_known
 
-			# Pomer "máme dosť" — 5% tolerancia na racing
+			# "we have enough" ratio - 5% tolerance for races
 			significantly_missing = (
 				effective_expected > 0 and
 				cached_imagecache_count < int(effective_expected * 0.95)
@@ -260,7 +249,7 @@ class TvhPiconMixin(object):
 					'have=%d — forcing download (ignoring TTL stamp)' %
 					(expected_count, expected_404_known, effective_expected,
 					 cached_imagecache_count))
-				# zmaž stamp → nasledujúca časť detekuje fresh required
+				# delete the stamp -> the next part detects fresh required
 				last = 0
 			elif expected_404_known > 0:
 				self._log_picon('Note: %d channels have known-broken icons '
@@ -282,8 +271,7 @@ class TvhPiconMixin(object):
 			except Exception:
 				pass
 
-			# FIX 0.48: reuse channels už načítané vyššie (cache to aj tak vyrieši,
-			# ale lepšie sa to číta)
+			# reuse the channels loaded above
 			channels = channels_preview
 			if channels is None:
 				try:
@@ -295,7 +283,7 @@ class TvhPiconMixin(object):
 			jobs = []
 			skipped = 0
 			no_icon = 0
-			pre_404_skipped = 0  # FIX 0.48b: kanály ktoré skipujeme vďaka 404 cache
+			pre_404_skipped = 0  # channels skipped thanks to the 404 cache
 			for ch in channels:
 				icon = ch.get('icon_public_url') or ''
 				if not icon:
@@ -312,7 +300,7 @@ class TvhPiconMixin(object):
 						continue
 				except Exception:
 					pass
-				# FIX 0.48b: ak je v 404 cache, ani ho neskúšaj
+				# when it's in the 404 cache, don't even try it
 				if _picon_url_in_404_cache(icon):
 					pre_404_skipped += 1
 					continue
@@ -329,28 +317,25 @@ class TvhPiconMixin(object):
 
 			ok_count = [0]
 			err_count = [0]
-			err_404_count = [0]  # FIX 0.48b: tracknúť 404 zvlášť
-			# FIX 1.0.1: ak uz mame v /tmp cache stiahnute picony, server ich
-			# zjavne poskytuje a early-abort (urceny pre server BEZ piconov)
-			# sa nema uplatnit — viz _maybe_trigger_abort nizsie.
+			err_404_count = [0]  # track 404 separately
+			# when picons are already downloaded in the /tmp cache, the server
+			# obviously provides them and the early-abort (meant for a server WITHOUT picons)
+			# must not apply - see _maybe_trigger_abort below.
 			cached_ok_before = skipped > 0
-			# FIX 0.71.1: early-abort stav
-			aborted_count = [0]            # koľko jobov sme preskočili po abort-e
-			abort_event = threading.Event()  # set() => server nemá picony, končíme
-			# Per-thread logujeme len prvých 5 FAIL-ov, zvyšok len count
+			# early-abort state
+			aborted_count = [0]            # how many jobs were skipped after the abort
+			abort_event = threading.Event()  # set() => the server has no picons, stop
+			# Per thread only the first 5 FAILs are logged, the rest only counted
 			_LOG_FAIL_LIMIT = 5
 			err_log_lock = threading.Lock()
 
 			def _maybe_trigger_abort():
-				# Volá sa POD err_log_lock-om.
-				# Podmienka: žiadne úspešné stiahnutie + dosť 404 => server
-				# zjavne nemá imagecache picony, nemá zmysel skúšať zvyšok.
-				#
-				# FIX 1.0.1: podmienka sa pozerala len na uspechy v AKTUALNOM behu
-				# a ignorovala uz stiahnute subory. Ked mal server vacsinu piconov
-				# v cache a dostahovavalo sa len par poslednych rozbitych,
-				# early-abort naskocil zbytocne a oznacil aj nevyskusane kanaly
-				# ako 404. Ak uz nieco v cache mame, server picony evidentne MA.
+				# Called UNDER err_log_lock.
+				# Condition: no successful download + enough 404s => the server
+				# obviously has no imagecache picons, no point trying the rest.
+				# Files already in the cache count as successes too - when the server
+				# has picons and only a few broken ones are left, the early-abort must not
+				# kick in and mark untried channels as 404.
 				if cached_ok_before:
 					return
 				if (not abort_event.is_set()
@@ -358,20 +343,20 @@ class TvhPiconMixin(object):
 						and err_404_count[0] >= _PICON_EARLY_ABORT_404):
 					abort_event.set()
 					self._log_picon(
-						'EARLY-ABORT: %d×404 a 0 úspešných — server nemá '
-						'imagecache picony, ruším zvyšok sťahovania '
-						'(ochrana pred preťažením/OOM na slabých boxoch)'
+						'EARLY-ABORT: %dx404 and 0 successful - the server has no '
+						'imagecache picons, cancelling the rest of the download '
+						'(protection against overload/OOM on weak boxes)'
 						% err_404_count[0])
 
 			def _record_fail(icon, exc):
 				err_count[0] += 1
 				msg = str(exc) or ''
-				# negative-cache miss kvôli 404 vyzerá takto:
+				# a negative-cache miss because of 404 looks like this:
 				if '404' in msg or 'in 404 negative cache' in msg:
 					err_404_count[0] += 1
-					# zaznamenaj do negatívnej cache aj zvonku (poistka,
-					# _download_image to už urobí ale pri 'in 404 negative cache'
-					# exception sa do _download_image vôbec nedostane)
+					# record in the negative cache from outside too (safety net,
+					# _download_image does it already, but with the 'in 404 negative cache'
+					# exception _download_image isn't reached at all)
 					_picon_mark_404(icon)
 				with err_log_lock:
 					if err_count[0] <= _LOG_FAIL_LIMIT:
@@ -379,12 +364,12 @@ class TvhPiconMixin(object):
 					elif err_count[0] == _LOG_FAIL_LIMIT + 1:
 						self._log_picon('... (suppressing further per-file '
 						                'FAIL logs; summary at end)')
-					# FIX 0.71.1: vyhodnoť či netreba prerušiť celý batch
+					# evaluate whether the whole batch must be aborted
 					_maybe_trigger_abort()
 
 			if _queue_mod is None:
 				for icon, dst in jobs:
-					# FIX 0.71.1: po abort-e zvyšok len označíme 404 a preskočíme
+					# after the abort only mark the rest as 404 and skip
 					if abort_event.is_set():
 						_picon_mark_404(icon)
 						aborted_count[0] += 1
@@ -405,9 +390,9 @@ class TvhPiconMixin(object):
 					sess = self.cp.get_requests_session()
 					self._apply_auth_to_session(sess)
 					while True:
-						# FIX 0.71.1: ak padol early-abort, zvyšok fronty len
-						# vyprázdnime (mark 404 + task_done) bez sťahovania,
-						# inak by q.join() zamrzol.
+						# after an early-abort the rest of the queue is only
+						# drained (mark 404 + task_done) without downloading,
+						# otherwise q.join() would hang.
 						if abort_event.is_set():
 							while True:
 								try:
@@ -447,8 +432,8 @@ class TvhPiconMixin(object):
 					pass
 
 			self._write_stamp(_PICON_STAMP, now)
-			# FIX 0.48b: sumár s rozdelením 404 vs ostatné
-			# FIX 0.71.1: + aborted (preskočené po early-abort-e)
+			# summary split into 404 vs others
+			# + aborted (skipped after the early-abort)
 			other_err = err_count[0] - err_404_count[0]
 			self._log_picon('Done: ok=%d, err=%d (404=%d, other=%d), aborted=%d. '
 			                '404 cache size: %d' %
@@ -467,11 +452,11 @@ class TvhPiconMixin(object):
 
 	def make_icon_url(self, icon_public_url):
 		"""
-		Vráti lokálnu cestu k ikonke (z /tmp cache) alebo HTTP URL.
+		Returns the local path to the icon (from the /tmp cache) or an HTTP URL.
 
-		NIKDY neblokuje na sieťovom stiahnutí – to by zamrzlo GUI pri renderovaní
-		zoznamu kanálov. Ak súbor nie je v cache, vráti priamu HTTP URL s credentials
-		(ArchivCZSK ju vie zobraziť). Sťahovanie do cache prebieha async cez init_picons_async().
+		NEVER blocks on a network download - that would freeze the GUI when rendering
+		the channel list. When the file isn't in the cache, returns the direct HTTP URL with credentials
+		(ArchivCZSK can display it). The download to the cache runs async via init_picons_async().
 		"""
 		if not icon_public_url:
 			return None
@@ -480,7 +465,7 @@ class TvhPiconMixin(object):
 		if icon_public_url.startswith(('http://', 'https://', 'picon://')):
 			return icon_public_url
 
-		# Skontroluj lokálnu cache (ak async worker už stiahol)
+		# Check the local cache (when the async worker already downloaded it)
 		dst = self._picon_local_path(icon_public_url)
 		try:
 			if dst and os.path.isfile(dst) and os.path.getsize(dst) > 0:
@@ -488,11 +473,11 @@ class TvhPiconMixin(object):
 		except Exception:
 			pass
 
-		# Fallback: priama HTTP URL s credentials – žiadny blocking download
+		# Fallback: direct HTTP URL with credentials - no blocking download
 		return self._url_with_creds(self._url(icon_public_url))
 
 	def make_icon_http_url(self, icon_public_url):
-		"""Vráti absolútny HTTP URL na icon_public_url (pre EPG/bouquet export)."""
+		"""Returns the absolute HTTP URL for icon_public_url (for EPG/bouquet export)."""
 		if not icon_public_url:
 			return None
 		if icon_public_url.startswith('file://'):
@@ -503,26 +488,26 @@ class TvhPiconMixin(object):
 
 	def _candidate_image_paths(self, icon_public_url):
 		"""
-		Vráti zoznam možných relatívnych ciest pre imagecache.
-		TVH imagecache funguje BEZ prípony: imagecache/1644 vracia PNG.
-		Prípony .png/.jpg skúšame len ako fallback.
+		Returns a list of possible relative paths for the imagecache.
+		The TVH imagecache works WITHOUT an extension: imagecache/1644 returns PNG.
+		The .png/.jpg extensions are tried only as a fallback.
 		"""
 		ipu = (icon_public_url or '').strip().lstrip('/')
 		if not ipu:
 			return []
 
-		# Odstrán query string pre porovnanie
+		# Remove the query string for the comparison
 		ipu_clean = ipu.split('?', 1)[0]
 
 		cands = []
 
 		if ipu_clean.startswith('imagecache/'):
 			idpart = ipu_clean.split('/', 1)[1].strip()
-			# Zisti či má už príponu
+			# Check whether it already has an extension
 			has_ext = any(idpart.lower().endswith(e) for e in ('.png', '.jpg', '.jpeg'))
 
 			if has_ext:
-				# Má príponu – skús s príponou aj bez
+				# Has an extension - try with and without it
 				cands.append(ipu_clean)
 				base_id = idpart
 				for e in ('.png', '.jpg', '.jpeg'):
@@ -531,18 +516,18 @@ class TvhPiconMixin(object):
 						break
 				cands.append('imagecache/%s' % base_id)
 			else:
-				# Bez prípony – skús priamo (TVH to zvládne), potom s príponami
-				cands.append(ipu_clean)          # imagecache/1644  ← funguje na TVH
+				# Without an extension - try directly (TVH handles it), then with extensions
+				cands.append(ipu_clean)          # imagecache/1644 <- works on TVH
 				cands.append('%s.png' % ipu_clean)  # imagecache/1644.png
-				# .jpg netreba – TVH vždy vracia PNG z imagecache
+				# .jpg not needed - TVH always returns PNG from the imagecache
 		else:
 			cands.append(ipu_clean)
 
-		# Ak mal query string, pridaj aj bez neho
+		# When it had a query string, add it without it too
 		if '?' in ipu and ipu_clean not in cands:
 			cands.append(ipu_clean)
 
-		# Deduplikácia
+		# Deduplication
 		seen = set()
 		out = []
 		for p in cands:
@@ -553,7 +538,7 @@ class TvhPiconMixin(object):
 
 	@staticmethod
 	def _ctype_to_ext(ctype):
-		"""Content-Type -> prípona súboru."""
+		"""Content-Type -> file extension."""
 		ctype = (ctype or '').lower().split(';')[0].strip()
 		if 'jpeg' in ctype or 'jpg' in ctype:
 			return '.jpg'
@@ -569,7 +554,7 @@ class TvhPiconMixin(object):
 
 	@staticmethod
 	def _sniff_ext(data):
-		"""Zistí formát z magic bytes (prvých 16 bajtov)."""
+		"""Detects the format from magic bytes (first 16 bytes)."""
 		if data[:8] == b'\x89PNG\r\n\x1a\n':
 			return '.png'
 		if data[:3] == b'\xff\xd8\xff':
@@ -580,27 +565,27 @@ class TvhPiconMixin(object):
 			return '.webp'
 		if data[:5] in (b'<?xml', b'<svg ') or b'<svg' in data[:64]:
 			return '.svg'
-		return None  # neznámy
+		return None  # unknown
 
 	def _download_image(self, icon_public_url, dst_path, session=None):
 		"""
-		Stiahne obrázok a uloží do dst_path.
+		Downloads an image and saves it to dst_path.
 
-		Kľúčová logika:
-		1. FIX 0.48b: skontroluj negatívnu cache — ak sme nedávno (< 1h) dostali
-		   404 pre toto URL, ani sa nepokúšaj a vyhoď okamžite (chráni TVH server
-		   pred zbytočnými requestmi + odstraňuje log spam pre permanente
-		   chýbajúce imagecache záznamy).
-		2. Zistí skutočný formát z Content-Type + magic bytes
-		3. Ak je PIL dostupný → konvertuje na RGBA PNG (transparentnosť!)
-		4. Ak PIL nie je → uloží so správnou príponou (NIKDY JPEG ako .png)
-		5. dst_path sa môže zmeniť (ak skutočná prípona != požadovaná)
-		   → vracia skutočnú cestu uloženého súboru
+		Key logic:
+		1. check the negative cache - when we recently (< 1h) got
+		   404 for this URL, don't even try and raise right away (protects the TVH server
+		   from unnecessary requests + removes log spam for permanently
+		   missing imagecache entries).
+		2. Detects the real format from Content-Type + magic bytes
+		3. When PIL is available -> converts to RGBA PNG (transparency!)
+		4. Without PIL -> saves with the correct extension (NEVER JPEG as .png)
+		5. dst_path may change (when the real extension != requested)
+		   -> returns the real path of the saved file
 		"""
 		if not icon_public_url or not dst_path:
 			raise AddonErrorException("Missing icon_public_url/dst_path")
 
-		# FIX 0.48b: krátka cesta cez negatívnu cache
+		# short path via the negative cache
 		if _picon_url_in_404_cache(icon_public_url):
 			raise AddonErrorException("Image %s in 404 negative cache (skipped)"
 			                           % icon_public_url)
@@ -618,31 +603,31 @@ class TvhPiconMixin(object):
 				pass
 
 		last_err = None
-		got_404_on_all_candidates = True  # FIX 0.48b: budeme tracknúť či VŠETKY varianty zlyhali na 404
+		got_404_on_all_candidates = True  # track whether ALL variants failed with 404
 		for rel in self._candidate_image_paths(icon_public_url):
 			url = self._url(rel)
-			# Retry pri dočasných chybách (5xx, timeout) – max 3 pokusy
+			# Retry on temporary errors (5xx, timeout) - max 3 attempts
 			r = None
 			for attempt in range(3):
 				try:
 					r = sess.get(url, timeout=self._timeout(), stream=True)
-					break  # úspech
+					break  # success
 				except Exception as e:
 					last_err = e
 					if attempt < 2:
 						time.sleep(0.5 * (attempt + 1))
 						continue
 			if r is None:
-				got_404_on_all_candidates = False  # network failure, nie 404
+				got_404_on_all_candidates = False  # network failure, not 404
 				continue
 			if r.status_code == 404:
-				# 404 = obrázok neexistuje, nema zmysel opakovať
+				# 404 = the image doesn't exist, no point retrying
 				last_err = Exception("HTTP 404 for %s" % url)
 				continue
-			# Tu sme dostali non-404 odpoveď (či už 200, 500, čokoľvek)
+			# Here we got a non-404 response (200, 500, anything)
 			got_404_on_all_candidates = False
 			if r.status_code >= 500:
-				# 5xx = dočasná chyba servera, skús znova
+				# 5xx = temporary server error, try again
 				for attempt in range(2):
 					time.sleep(1.0 * (attempt + 1))
 					try:
@@ -659,7 +644,7 @@ class TvhPiconMixin(object):
 				last_err = Exception("Not an image: %s" % ctype)
 				continue
 
-			# Načítaj celý obsah do pamäte (ikonky sú malé, typicky <50KB)
+			# Read the whole content into memory (icons are small, typically <50KB)
 			try:
 				raw = r.content
 			except Exception as e:
@@ -670,21 +655,21 @@ class TvhPiconMixin(object):
 				last_err = Exception("Empty response for %s" % url)
 				continue
 
-			# Zisti skutočný formát
+			# Detect the real format
 			real_ext = self._sniff_ext(raw[:16])
 			if real_ext is None:
 				real_ext = self._ctype_to_ext(ctype)
 
-			# --- PIL dostupný: konvertuj na RGBA PNG → transparentnosť v Enigma2 ---
+			# --- PIL available: convert to RGBA PNG -> transparency in Enigma2 ---
 			if _PIL_OK:
 				try:
 					img = _PIL_Image.open(io.BytesIO(raw))
-					# Zachovaj transparentnosť: RGBA alebo P (palette s transparentnosťou)
+					# Keep the transparency: RGBA or P (palette with transparency)
 					if img.mode == 'P' and 'transparency' in img.info:
 						img = img.convert('RGBA')
 					elif img.mode not in ('RGBA', 'LA'):
 						img = img.convert('RGBA')
-					# Vždy ukladaj ako PNG (transparentnosť!)
+					# Always save as PNG (transparency!)
 					final_path = dst_path if dst_path.lower().endswith('.png') else (
 						os.path.splitext(dst_path)[0] + '.png'
 					)
@@ -699,15 +684,15 @@ class TvhPiconMixin(object):
 					return final_path
 				except Exception as e:
 					last_err = e
-					# PIL zlyhalo → fallback na raw uloženie
+					# PIL failed -> fallback to a raw save
 
-			# --- Bez PIL: uloži raw bytes so SPRÁVNOU príponou ---
-			# NIKDY neukladaj JPEG obsah do .png súboru!
+			# --- Without PIL: save raw bytes with the CORRECT extension ---
+			# NEVER save JPEG content into a .png file!
 			final_path = dst_path
 			dst_base = os.path.splitext(dst_path)[0]
 			if real_ext and not dst_path.lower().endswith(real_ext):
 				final_path = dst_base + real_ext
-				# Ak existuje starý .png so zlým obsahom, zmaž ho
+				# When an old .png with wrong content exists, delete it
 				if final_path != dst_path:
 					try:
 						if os.path.exists(dst_path):
@@ -734,9 +719,9 @@ class TvhPiconMixin(object):
 					pass
 				continue
 
-		# FIX 0.48b: ak všetky varianty vrátili 404, zapíš do negatívnej cache
-		# aby sme to ďalšiu hodinu neopakovali. Tým sa rieši log spam pri
-		# kanáloch ktorých icon_public_url je trvalo broken na TVH strane.
+		# when all variants returned 404, write to the negative cache
+		# so it isn't repeated for the next hour (log spam for
+		# channels whose icon_public_url is permanently broken on the TVH side).
 		if got_404_on_all_candidates:
 			_picon_mark_404(icon_public_url)
 

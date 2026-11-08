@@ -30,7 +30,7 @@ try:
 	from .m3u_bouquet import M3UBouquetWriter, cleanup_m3u_bouquet, \
 		DEFAULT_BOUQUET_DIR, DEFAULT_PICON_DIR, DEFAULT_EPGIMPORT_DIR, \
 		M3U_BOUQUET_PREFIX, \
-		build_url_to_sref_from_bouquet  # FIX 0.48h
+		build_url_to_sref_from_bouquet
 	from .m3u_mapping import M3UMappingOverride
 	try:
 		from .m3u_tvh_enricher import enrich_with_tvh, derive_tvh_xmltv_url, \
@@ -79,7 +79,7 @@ except (ValueError, ImportError):
 
 
 try:
-	# FIX 0.48j: persistent data dir helper
+	# persistent data dir helper
 	from ._paths import data_path
 except (ValueError, ImportError):
 	from _paths import data_path
@@ -87,25 +87,25 @@ except (ValueError, ImportError):
 
 _PY2 = sys.version_info[0] < 3
 
-# FIX 0.48j: stampy v persistent data dir-u (nie v /tmp — prežijú reboot)
+# stamps in the persistent data dir (not in /tmp - they survive a reboot)
 _STAMP_FILE = data_path('m3u_last_refresh.stamp')
-# FIX 0.48g: separátny stamp pre EPG injection (analógia s
-# _EPG_INJECT_STAMP v TVH bouquet.py). Zapisuje sa po každej úspešnej
-# direct injection — či už cez refresh_now() alebo cez inject_epg_only().
+# separate stamp for the EPG injection (analogous to _EPG_INJECT_STAMP in the TVH
+# bouquet.py). Written after every successful direct injection - whether via
+# refresh_now() or inject_epg_only().
 _EPG_INJECT_STAMP_M3U = data_path('m3u_epg_inject.stamp')
 _LOCK = threading.Lock()
 
-# FIX 1.0.0 (J): po neúspešnom stiahnutí playlistu (box nabootoval skôr
-# ako sieť) sa skúsi refresh znova o _RETRY_DELAY sekúnd, max
-# _RETRY_MAX pokusov za sebou — potom už len periodický scheduler.
+# after a failed playlist download (the box booted before the network was up) the
+# refresh is retried in _RETRY_DELAY seconds, at most _RETRY_MAX times in a row -
+# after that only the periodic scheduler.
 _RETRY_DELAY = 300
 _RETRY_MAX = 3
-# čas štartu tohto procesu — fallback pre _boot_time()
+# start time of this process - fallback for _boot_time()
 _PROCESS_START = time.time()
 
 
 def _stamp_age(path):
-	"""Vek stamp súboru v sekundách alebo None ak neexistuje."""
+	"""Age of the stamp file in seconds or None when it doesn't exist."""
 	try:
 		return max(0, time.time() - os.path.getmtime(path))
 	except Exception:
@@ -113,8 +113,8 @@ def _stamp_age(path):
 
 
 def _boot_time():
-	"""Unix čas štartu boxu (/proc/uptime); bez neho čas štartu procesu.
-	Použité pre refresh_due() pri intervale 0 = "raz po štarte"."""
+	"""Unix time of the box start (/proc/uptime); without it the process start time.
+	Used by refresh_due() for interval 0 = "once after start"."""
 	try:
 		with open('/proc/uptime', 'r') as f:
 			up = float(f.read().split()[0])
@@ -140,10 +140,9 @@ class M3URefreshManager(object):
 	    m3u_use_mapping          bool
 	    m3u_mapping_file         str        path to override XML
 
-	Cesty (bouquet dir, picon dir, epgimport dir) sú konštanty
-	DEFAULT_* v m3u_bouquet.py — FIX 1.0.0 (M): settings
-	`m3u_bouquet_dir`/`m3u_picon_dir`/`m3u_epgimport_dir` sa čítali, ale
-	nikdy neboli definované v settings.xml.
+	The paths (bouquet dir, picon dir, epgimport dir) are the DEFAULT_* constants
+	in m3u_bouquet.py - the `m3u_bouquet_dir`/`m3u_picon_dir`/`m3u_epgimport_dir`
+	settings were read, but never defined in settings.xml.
 	"""
 
 	def __init__(self, settings_getter, log=None, tvh_client=None,
@@ -161,26 +160,26 @@ class M3URefreshManager(object):
 		self.log = log or (lambda *a, **k: None)
 		self._tvh = tvh_client
 		self._translate = translate
-		self._timer = None          # periodický bouquet refresh
-		self._epg_timer = None      # FIX 1.0.0 (G): periodický EPG inject
+		self._timer = None          # periodic bouquet refresh
+		self._epg_timer = None      # periodic EPG inject
 		self._stop = False
-		# FIX 1.0.0 (J): hook pre odložený retry — provider sem dosadí
-		# bgservice.run_delayed wrapper: callable(delay_seconds, fn)
+		# hook for the delayed retry - the provider puts the bgservice.run_delayed
+		# wrapper here: callable(delay_seconds, fn)
 		self.run_delayed = None
 		self._retry_pending = False
 		self._retry_count = 0
-		# FIX 1.0.0 (B): ručná akcia "plný reset piconov" — flag spotrebuje
-		# najbližší _do_refresh (wipe beží pod _LOCK, nie paralelne so
-		# sťahovaním)
+		# manual action "full picon reset" - the flag is consumed by the next
+		# _do_refresh (the wipe runs under _LOCK, not in parallel with the
+		# download)
 		self._picon_wipe_requested = False
-		# FIX 1.0.0 (review): stavové príznaky okolo _LOCK (pod _flag_lock):
-		#   _refresh_pending  — refresh čaká na zámok alebo beží (súbežné
-		#                       ŽIADOSTI o refresh sa zlúčia do jednej)
-		#   _refresh_again    — počas bežiaceho refreshu prišla žiadosť,
-		#                       ktorá musí bežať (plný reset piconov) — po
-		#                       skončení sa spustí ešte raz
-		#   _cleanup_pending  — cleanup prišiel keď bol zámok obsadený;
-		#                       vykoná ho držiteľ zámku po svojej práci
+		# state flags around _LOCK (under _flag_lock):
+		#   _refresh_pending  - a refresh waits for the lock or runs (concurrent
+		#                       refresh REQUESTS merge into one)
+		#   _refresh_again    - a request that must run (full picon reset) came
+		#                       during a running refresh - it runs once more
+		#                       after it finishes
+		#   _cleanup_pending  - a cleanup came while the lock was taken; the lock
+		#                       holder performs it after its work
 		self._flag_lock = threading.Lock()
 		self._refresh_pending = False
 		self._refresh_again = False
@@ -192,7 +191,7 @@ class M3URefreshManager(object):
 		v = self._get(key, default)
 		if isinstance(v, bool):
 			return v
-		# FIX 1.0.0: na Py2 prichádza zo settings `unicode`, nie `str`
+		# on Py2 the settings give `unicode`, not `str`
 		if isinstance(v, (str, type(u''))):
 			return v.strip().lower() in ('1', 'true', 'yes', 'on')
 		return bool(v)
@@ -223,18 +222,18 @@ class M3URefreshManager(object):
 		return self.is_enabled() and bool(self._str('m3u_url'))
 
 	def set_tvh_client(self, tvh_client):
-		"""FIX 1.0.0: po zmene M3U URL sa token client odvodzuje nanovo."""
+		"""After a change of the M3U URL the token client is derived again."""
 		self._tvh = tvh_client
 
 	def refresh_due(self):
-		"""FIX 1.0.0 (J): boot cooldown. True ak treba spustiť refresh:
-		stamp chýba, bouquet súbory chýbajú, alebo stamp je starší ako
-		m3u_refresh_interval. Predtým login() spúšťal refresh pri každom
-		štarte bez ohľadu na to, kedy prebehol posledný.
+		"""Boot cooldown. True when a refresh should run: the stamp is missing, the
+		bouquet files are missing, or the stamp is older than m3u_refresh_interval.
+		Previously login() started a refresh on every start regardless of when the
+		last one ran.
 
-		Interval 0 ("Disabled") = žiadny periodický refresh, ale RAZ PO
-		KAŽDOM ŠTARTE boxu áno (ako v 0.2.1, kde sa refreshovalo pri
-		každom štarte): due, keď je stamp starší ako čas štartu boxu."""
+		Interval 0 ("Disabled") = no periodic refresh, but ONCE AFTER EVERY START
+		of the box: due when the stamp is older than the box start time.
+		"""
 		if not self.can_run():
 			return False
 		age = _stamp_age(_STAMP_FILE)
@@ -256,13 +255,12 @@ class M3URefreshManager(object):
 		Run a refresh synchronously. Safe to call from a manager thread or
 		eTimer callback.
 
-		FIX 1.0.0 (review): čaká na _LOCK BLOKUJÚCO — keď zámok drží
-		EPG-only inject (24h refresh a 4h tick sa raz za deň stretnú),
-		refresh sa už nestratí na 24 h. Zlučujú sa len súbežné ŽIADOSTI
-		o refresh (_refresh_pending): druhá vráti False; s follow_up=True
-		(plný reset piconov) sa po dobehnutí aktuálneho refreshu spustí
-		ešte raz. is_retry=False resetuje počítadlo odložených pokusov
-		(timer/ručná akcia = nový začiatok).
+		Waits for _LOCK BLOCKING - when the lock is held by an EPG-only inject (the
+		24h refresh and the 4h tick meet once a day), the refresh is no longer lost
+		for 24 h. Only concurrent refresh REQUESTS merge (_refresh_pending): the second
+		one returns False; with follow_up=True (full picon reset) it runs once more
+		after the current refresh finishes. is_retry=False resets the counter of
+		delayed attempts (timer/manual action = a new start).
 		"""
 		with self._flag_lock:
 			if self._refresh_pending:
@@ -303,10 +301,10 @@ class M3URefreshManager(object):
 		return t
 
 	def full_picon_refresh(self):
-		"""FIX 1.0.0 (B): ručná akcia — zmaže VŠETKY picony doplnku (aj
-		kategórií, ktoré už v playliste nie sú) a spustí refresh, ktorý ich
-		stiahne nanovo. Wipe robí writer vnútri refreshu (pod _LOCK); ak
-		práve beží iný refresh, spustí sa hneď po ňom (follow_up)."""
+		"""Manual action - deletes ALL picons of the addon (including categories no
+		longer in the playlist) and starts a refresh that downloads them again. The
+		wipe is done by the writer inside the refresh (under _LOCK); if another refresh
+		is running right now, it runs right after it (follow_up)."""
 		if not self.can_run():
 			return False
 		self._picon_wipe_requested = True
@@ -314,15 +312,14 @@ class M3URefreshManager(object):
 		return True
 
 	def _cleanup_locked(self):
-		"""Vlastný cleanup — volať LEN s držaným _LOCK."""
-		# Timery zrušiť len keď je export vypnutý; pri ručnom "Remove M3U
-		# bouquet" so zapnutým exportom periodický refresh beží ďalej
-		# (FIX 1.0.0 review: predtým sa po ručnom cleanup-e už nikdy
-		# neobnovil)
+		"""The cleanup itself - call ONLY with _LOCK held."""
+		# cancel the timers only when the export is disabled; on a manual "Remove M3U
+		# bouquet" with the export enabled the periodic refresh keeps running
+		# (previously it was never restored after a manual cleanup)
 		if not self.can_run():
 			self.cancel_all()
 		try:
-			# FIX 0.48f: prefix už nie je configurable setting — hardcoded
+			# the prefix isn't a configurable setting any more - hardcoded
 			stats = cleanup_m3u_bouquet(
 				bouquet_prefix=M3U_BOUQUET_PREFIX,
 				bouquet_dir=DEFAULT_BOUQUET_DIR,
@@ -337,8 +334,8 @@ class M3URefreshManager(object):
 			return None
 
 	def _run_pending_cleanup(self):
-		"""Držiteľ _LOCK (refresh / inject) vykoná cleanup, ktorý prišiel
-		počas jeho práce."""
+		"""The _LOCK holder (refresh / inject) performs the cleanup that came
+		during its work."""
 		with self._flag_lock:
 			pending = self._cleanup_pending
 			self._cleanup_pending = False
@@ -352,12 +349,11 @@ class M3URefreshManager(object):
 		user disables M3U source in settings or from the manual action.
 		Idempotent: safe to call repeatedly.
 
-		FIX 1.0.0 (I/review): beží pod _LOCK — inak mohol bežiaci refresh
-		(writer.run) súbory znova vytvoriť hneď po ich zmazaní. NEČAKÁ
-		(volá sa aj z GUI vlákna): ak je zámok obsadený, nastaví
-		_cleanup_pending a cleanup vykoná držiteľ zámku hneď po svojej
-		práci (refresh si navyše pred zápisom znova overí can_run()).
-		Vtedy vráti {'deferred': True}.
+		Runs under _LOCK - otherwise a running refresh (writer.run) could recreate
+		the files right after they were deleted. Does NOT wait (it is called from
+		the GUI thread too): when the lock is taken, _cleanup_pending is set and the
+		lock holder performs the cleanup right after its work (the refresh also
+		re-checks can_run() before writing). It then returns {'deferred': True}.
 		"""
 		acquired = _LOCK.acquire(False)
 		if not acquired:
@@ -383,11 +379,11 @@ class M3URefreshManager(object):
 	def _derive_epg_url(self, provider):
 		"""Auto-derive EPG URL from TVH if user did not set one explicitly.
 
-		FIX 1.0.0 (H): odvodí sa LEN keď parsed playlist naozaj vyzerá ako
-		TVH (looks_like_tvh_playlist) — is_tvh_url matchuje akúkoľvek URL
-		s /playlist/ /stream/ /api/, takže sa predtým /xmltv/channels
-		skúšalo aj na cudzích IPTV serveroch. Token client teraz vracia
-		URL aj s auth tokenom (_url_with_creds)."""
+		It is derived ONLY when the parsed playlist really looks like TVH
+		(looks_like_tvh_playlist) - is_tvh_url matches any URL with /playlist/
+		/stream/ /api/, so /xmltv/channels used to be tried on foreign IPTV
+		servers too. The token client returns the URL including the auth token
+		(_url_with_creds)."""
 		epg_url = self._str('m3u_epg_url')
 		if epg_url or not self._bool('m3u_enrich_from_tvh', True):
 			return epg_url
@@ -416,7 +412,7 @@ class M3URefreshManager(object):
 		return epg_url
 
 	def _schedule_retry(self, reason):
-		"""FIX 1.0.0 (J): jednorazový odložený retry po zlyhaní fetchu."""
+		"""One-shot delayed retry after a failed fetch."""
 		if self._retry_pending:
 			return
 		if self._retry_count >= _RETRY_MAX:
@@ -463,8 +459,8 @@ class M3URefreshManager(object):
 			self._schedule_retry('playlist fetch failed')
 			return False
 
-		# FIX 1.0.0: prázdny playlist (0 kanálov) nesmie zmazať existujúci
-		# bouquet — správať sa ako zlyhanie fetchu
+		# an empty playlist (0 channels) must not delete the existing bouquet -
+		# behave like a failed fetch
 		if provider.channel_count() == 0:
 			self.log('[M3U-mgr] playlist parsed but contains 0 channels — '
 			         'keeping existing bouquet')
@@ -472,7 +468,7 @@ class M3URefreshManager(object):
 			return False
 		self._retry_count = 0
 
-		# EPG URL (explicit alebo odvodená z TVH) — až po parsovaní playlistu
+		# EPG URL (explicit or derived from TVH) - only after the playlist is parsed
 		epg_url = self._derive_epg_url(provider)
 		if epg_url:
 			provider.fetch_epg(epg_url)
@@ -517,9 +513,9 @@ class M3URefreshManager(object):
 				self.log('[M3U-mgr] no TVH client available, skipping API enrichment')
 
 			# ----- Path 3: URL-based tags via /playlist/tags endpoint -----
-			# Aplikuje sa AJ ked predošle enrichment cesty fungovali, ale len pre
-			# kanály ktoré skončili v 'Uncategorized'. Použije ten istý auth
-			# token ako M3U URL — funguje bez API permissions na tickete.
+			# Applied EVEN when the previous enrichment paths worked, but only for
+			# channels that ended up in 'Uncategorized'. Uses the same auth token as
+			# the M3U URL - works without API permissions on the ticket.
 			uncategorized = sum(1 for ch in provider.get_all_channels()
 			                    if (ch.get('group') or '').lower() in
 			                       ('', 'uncategorized', 'unknown'))
@@ -553,7 +549,7 @@ class M3URefreshManager(object):
 
 		# Bouquet writer config
 		settings = {
-			# FIX 0.48f: bouquet_prefix už nie je configurable, vždy hardcoded
+			# bouquet_prefix isn't configurable any more, always hardcoded
 			'bouquet_prefix': M3U_BOUQUET_PREFIX,
 			'bouquet_display_name': self._str('m3u_bouquet_name') or 'IPTV M3U',
 			'service_type': self._str('m3u_service_type') or '1',
@@ -561,19 +557,19 @@ class M3URefreshManager(object):
 			'bouquet_dir': DEFAULT_BOUQUET_DIR,
 			'picon_dir': DEFAULT_PICON_DIR,
 			'download_picons': self._bool('m3u_picons_from_logo', True),
-			# FIX 1.0.0 (F): setting existoval v settings.xml, ale writer ho
-			# nedostával — rádiá išli do .radio bouquetu vždy
+			# the setting existed in settings.xml, but the writer didn't get it -
+			# radios always went to the .radio bouquet
 			'enable_radio_bouquet': self._bool('enable_radio_bouquet', True),
-			# Pozn. (audit): write_epgimport_files() bola odstránená — direct
-			# EPG injection cez m3u_epg_injector ju nahradila. Cleanup ale
-			# stále spracúva legacy /etc/epgimport/<prefix>.channels.xml +
-			# .sources.xml — to robí cleanup_m3u_bouquet() ktoré si epgimport_dir
-			# berie z vlastného argumentu (M3URefreshManager.cleanup() vyššie).
+			# Note: write_epgimport_files() was removed - direct EPG injection via
+			# m3u_epg_injector replaced it. Cleanup still handles the legacy
+			# /etc/epgimport/<prefix>.channels.xml + .sources.xml - that is done by
+			# cleanup_m3u_bouquet(), which takes epgimport_dir from its own argument
+			# (M3URefreshManager.cleanup() above).
 		}
 
-		# FIX 1.0.0 (I): user mohol export vypnúť počas fetchu — znova
-		# skontrolovať tesne pred zápisom, inak by sa bouquet obnovil hneď
-		# po cleanup-e
+		# the user may have disabled the export during the fetch - check again
+		# right before writing, otherwise the bouquet would be recreated right
+		# after a cleanup
 		if not self.can_run():
 			self.log('[M3U-mgr] export disabled during refresh — not writing bouquet')
 			return False
@@ -593,13 +589,11 @@ class M3URefreshManager(object):
 		# This makes EPG appear immediately without requiring the
 		# external epgimport plugin to run.
 		#
-		# FIX 0.48g: gated by m3u_epg_inject_interval > 0 (predtým bool
-		# m3u_inject_epg_to_enigma). Bool nahrádza single keyenum
-		# kde 0 = Disabled, >0 = interval pre auto-inject mimo bouquet
-		# refresh-u. Pri každom bouquet refreshi sa EPG vždy injektuje
-		# (ak interval > 0), keďže máme práve čerstvé XMLTV.
-		# FIX 0.48h: stats check — stamp len pri reálne >0 events injected
-		# (rovnaký vzor ako inject_epg_only, defensive consistency).
+		# Gated by m3u_epg_inject_interval > 0: 0 = Disabled, >0 = interval for the
+		# auto-inject outside the bouquet refresh. On every bouquet refresh the EPG
+		# is always injected (when the interval > 0), since fresh XMLTV is at hand.
+		# The stamp is written only when really >0 events were injected (the same
+		# pattern as inject_epg_only).
 		epg_inject_interval = self._int('m3u_epg_inject_interval', 14400)
 		if (inject_epg_into_enigma is not None
 		        and epg_inject_interval > 0
@@ -645,32 +639,29 @@ class M3URefreshManager(object):
 			pass
 
 	def inject_epg_only(self):
-		"""FIX 0.48g: light-weight EPG-only refresh (bez bouquet rebuild-u).
+		"""Light-weight EPG-only refresh (without a bouquet rebuild).
 
-		Stiahne M3U (potrebné pre tvg_id -> service_ref mapping) + XMLTV,
-		injektuje cez eEPGCache. Preskakuje: enrichment, mapping override,
-		bouquet write, picon download.
+		Downloads the M3U (needed for the tvg_id -> service_ref mapping) + XMLTV and
+		injects via eEPGCache. Skips: enrichment, mapping override, bouquet write,
+		picon download.
 
-		Použitie: periodický EPG refresh medzi bouquet refresh-ami
-		(M3U bouquet typicky 24h interval, EPG 4h interval).
+		Use: periodic EPG refresh between bouquet refreshes (M3U bouquet typically
+		a 24h interval, EPG a 4h interval).
 
-		Vracia: True ak injection prebehla, False pri chybe alebo vypnutom
-		feature.
+		Returns: True when the injection ran, False on error or when the feature is
+		disabled.
 
-		FIX 0.48h: dva kritické bugy z 0.48g:
-		  BUG 1: žiadny kanál nemal '_service_ref' nastavený (to robí len
-		    M3UBouquetWriter pri full refresh-i), takže
-		    `inject_epg_into_enigma()` postavila prázdnu id_to_ref mapu
-		    a injektnula 0 events. Stav: tichý fail, žiadny errror v UI.
-		    FIX: pred volaním injektora prečítaj existujúci userbouquet
-		    z disku, postav {url: short_sref} mapu, namapuj na channels.
-		  BUG 2: stamp `_EPG_INJECT_STAMP_M3U` sa zapisoval AJ KEĎ 0 events
-		    boli injektnuté (injector nehadzal exception, len vrátil stats).
-		    Auto-retry sa potom odložil o celý interval (typicky 4h).
-		    FIX: skontroluj stats.events_total > 0 pred zapísaním stamp.
-
-		FIX 1.0.0 (I): beží pod _LOCK (neblokujúco) — ak práve beží full
-		refresh, preskočí sa (refresh EPG injektuje sám).
+		Notes:
+		    - no channel has '_service_ref' set here (only M3UBouquetWriter sets it on a
+		        full refresh), so the existing userbouquet is read from disk first, a
+		        {url: short_sref} map is built and mapped onto the channels - otherwise
+		        inject_epg_into_enigma() would build an empty id_to_ref map and inject
+		        0 events (a silent failure).
+		      - the _EPG_INJECT_STAMP_M3U stamp is written only when events_total > 0 -
+		      otherwise the auto-retry would be postponed by the whole interval
+		        (typically 4h) after an injection of 0 events.
+		Runs under _LOCK (non-blocking) - when a full refresh is running right now,
+		it is skipped (the refresh injects the EPG itself).
 		"""
 		acquired = _LOCK.acquire(False)
 		if not acquired:
@@ -702,9 +693,9 @@ class M3URefreshManager(object):
 		if not m3u_url:
 			return False
 
-		# FIX 0.48h (BUG 1, časť 1): postav url→sref mapu z existujúceho bouquetu
-		# FIX 0.1.3: skenuj aj radio bouquet (radio channels sú v ňom oddelene)
-		# FIX 1.0.0: jedna URL môže mať viac refov (viac kategórií) — zoznam
+		# build the url -> sref map from the existing bouquet
+		# scan the radio bouquet too (radio channels are kept there separately)
+		# one URL may have several refs (several categories) - a list
 		tv_bouquet, radio_bouquet = self._bouquet_paths()
 		url_to_srefs = build_url_to_sref_from_bouquet(tv_bouquet)
 		if os.path.isfile(radio_bouquet):
@@ -731,7 +722,7 @@ class M3URefreshManager(object):
 			self.log('[M3U-mgr] inject_epg_only: fetch/parse failed: %s' % e)
 			return False
 
-		# Auto-derive EPG URL — rovnaký vzor ako v refresh_now
+		# auto-derive the EPG URL - the same pattern as in refresh_now
 		epg_url = self._derive_epg_url(provider)
 		if not epg_url:
 			self.log('[M3U-mgr] inject_epg_only: no EPG URL available')
@@ -742,7 +733,7 @@ class M3URefreshManager(object):
 			self.log('[M3U-mgr] inject_epg_only: empty EPG response')
 			return False
 
-		# FIX 0.48h (BUG 1, časť 2): pripoj _service_ref(s) k channels podľa URL
+		# attach _service_ref(s) to the channels by URL
 		matched_sref = 0
 		for ch in provider._channels:
 			url = ch.get('url')
@@ -763,14 +754,14 @@ class M3URefreshManager(object):
 		# Decompress + inject
 		try:
 			raw = self._decompress_epg(provider._raw_epg_bytes)
-			# FIX 0.48h (BUG 2): skontroluj stats a NEUKLADAJ stamp pri 0 events
+			# check the stats and DON'T write the stamp on 0 events
 			stats = inject_epg_into_enigma(provider, raw, log=self.log)
 			events_injected = (stats or {}).get('events_total', 0)
 			if events_injected <= 0:
 				self.log('[M3U-mgr] inject_epg_only: 0 events injected — NOT '
 				         'updating stamp (will retry next watchdog tick)')
 				return False
-			# Reálny úspech → stamp
+			# real success -> stamp
 			self._write_stamp(_EPG_INJECT_STAMP_M3U)
 			elapsed = time.time() - start
 			self.log('[M3U-mgr] inject_epg_only complete in %.1fs '
@@ -785,12 +776,12 @@ class M3URefreshManager(object):
 	def _apply_mapping_to_provider(self, provider, mapper):
 		"""Rewrite provider's internal channel list using mapping rules.
 
-		FIX 1.0.0 (C): jediný prechod cez kanály. Predtým pass 2 ("orphan"
-		kanály) vrátil späť kanály z kategórie s enabled="false" (neboli
-		v pass 1, tak sa pridali na koniec) a premenovanie kategórie na
-		názov existujúcej kategórie (nameOverride="Sport" pri existujúcom
-		"Sport") zduplikovalo jej kanály (pass 1 prešiel `ordered` dvakrát
-		a `ch['group'] == orig` sedel po premenovaní znova).
+		A single pass over the channels. Previously pass 2 ("orphan" channels)
+		brought back channels of a category with enabled="false" (they weren't in
+		pass 1, so they were appended at the end) and renaming a category to the
+		name of an existing one (nameOverride="Sport" with an existing "Sport")
+		duplicated its channels (pass 1 walked `ordered` twice and `ch['group'] ==
+		orig` matched again after the rename).
 		"""
 		# Filter channels (mutates each channel dict in place)
 		kept = []
@@ -806,16 +797,16 @@ class M3URefreshManager(object):
 		for orig, disp in ordered:
 			display_map.setdefault(orig, disp)
 
-		# Kategórie, ktoré mapping explicitne vypol (enabled="false") —
-		# ich kanály sa zahodia (aj keby ich categoryOverride nepresunul)
+		# categories the mapping explicitly disabled (enabled="false") - their
+		# channels are dropped (even if categoryOverride didn't move them)
 		disabled_cats = set()
 		for rule in getattr(mapper, '_cat_rules', []):
 			if not rule.get('enabled', True):
 				disabled_cats.add(rule['name'])
 
-		# Jediný prechod: každý kanál raz — premapuj group na display name.
-		# Kanály presunuté cez categoryOverride do kategórie mimo mappingu
-		# ostávajú (vytvorí sa pre ne kategória na konci).
+		# single pass: every channel once - remap group to the display name.
+		# Channels moved via categoryOverride to a category outside the mapping
+		# stay (a category is created for them at the end).
 		by_display = {}
 		for ch in provider._channels:
 			orig = ch['group']
@@ -825,8 +816,8 @@ class M3URefreshManager(object):
 			ch['group'] = disp
 			by_display.setdefault(disp, []).append(ch)
 
-		# Poradie kategórií: podľa mappingu (display names, bez duplicít),
-		# potom ostatné v poradí prvého výskytu
+		# category order: by the mapping (display names, no duplicates),
+		# then the others in order of first appearance
 		final_categories = []
 		seen = set()
 		for _orig, disp in ordered:
@@ -850,22 +841,21 @@ class M3URefreshManager(object):
 
 	def _start_periodic(self, name, interval, callback, etimer_class=None,
 	                    bgservice=None):
-		"""Spustí periodické volanie `callback` každých `interval` sekúnd.
-		Vráti handle pre _stop_periodic alebo None pri zlyhaní.
+		"""Starts a periodic call of `callback` every `interval` seconds.
+		Returns a handle for _stop_periodic or None on failure.
 
-		Poradie mechanizmov:
-		  1. framework bgservice.run_in_loop (ak je k dispozícii) — POZOR:
-		     spustí callback aj hneď raz; callback musí byť lacný (tick),
-		     lebo BG worker vlákno je spoločné pre všetky doplnky.
-		  2. Enigma2 eTimer (etimer_class) v hlavnom vlákne.
-		  3. threading fallback: jeden daemon thread + Event.wait.
+		Order of mechanisms:
+		    1. framework bgservice.run_in_loop (when available) - CAUTION: it also
+		          runs the callback once right away; the callback must be cheap (a tick),
+		          because the BG worker thread is shared by all addons.
+		    2. Enigma2 eTimer (etimer_class) in the main thread.
+		    3. threading fallback: a single daemon thread + Event.wait.
 
-		FIX 0.48:
-		  - eTimer.callback: vyčistí pôvodný zoznam pred append-om,
-		    aby sa pri prípadnom opakovanom volaní neakumulovali volania.
-		  - threading.Timer fallback: nahradený jediným daemon threadom
-		    s threading.Event.wait() — žiadny Timer-rebuild leak na
-		    každom tiku.
+		Notes:
+		    - eTimer.callback: the original list is cleared before appending, so calls
+		        don't accumulate on a repeated call.
+		    - the threading fallback is a single daemon thread with threading.Event.wait()
+		        - no Timer rebuild leak on every tick.
 		"""
 		if bgservice is not None and hasattr(bgservice, 'run_in_loop'):
 			try:
@@ -880,8 +870,8 @@ class M3URefreshManager(object):
 			# Enigma2 native eTimer
 			try:
 				timer = etimer_class()
-				# Bezpečné resetnutie callback listu (nie všetky enigma buildy
-				# majú stabilný .callback API, preto try/except)
+				# safe reset of the callback list (not all enigma builds have a stable
+				# .callback API, hence try/except)
 				try:
 					del timer.callback[:]
 				except Exception:
@@ -895,7 +885,7 @@ class M3URefreshManager(object):
 				self.log('[M3U-mgr] %s: eTimer setup failed: %s' % (name, e))
 				return None
 
-		# Fallback: jediný daemon thread + Event.wait (žiadne kaskádové Timer-y)
+		# fallback: a single daemon thread + Event.wait (no cascading Timers)
 		stop_event = threading.Event()
 
 		def _loop():
@@ -934,23 +924,23 @@ class M3URefreshManager(object):
 		"""
 		Start periodic bouquet refresh (m3u_refresh_interval).
 
-		FIX 0.48: re-entrancy guard — ak už timer beží, nevytvor druhý.
-		Predtým sa pri každom plugin login()-e zavolal `schedule()` a
-		vytvoril sa NOVÝ eTimer/Timer bez zrušenia starého -> paralelné
-		refresh-e + thread leak.
+		Re-entrancy guard - when a timer already runs, don't create a second one.
+		Previously every plugin login() called `schedule()` and created a NEW
+		eTimer/Timer without cancelling the old one -> parallel refreshes + a
+		thread leak.
 
-		Pozn.: bgservice.run_in_loop spúšťa callback hneď — pre refresh sa
-		preto bgservice nepoužíva (boot cooldown rieši login()), len
+		Note: bgservice.run_in_loop runs the callback right away - so bgservice
+		isn't used for the refresh (the boot cooldown is handled by login()), only
 		eTimer/threading.
 		"""
 		interval = self._int('m3u_refresh_interval', 0)
 		if interval <= 0:
 			self.log('[M3U-mgr] periodic refresh disabled')
-			# ak bol predtým nastavený, zruš ho
+			# cancel the previous one, if any
 			self.cancel()
 			return
 
-		# Už beží — neduplikuj
+		# already running - don't duplicate
 		if self._timer is not None:
 			self.log('[M3U-mgr] scheduler already running, skipping new schedule()')
 			return
@@ -961,22 +951,22 @@ class M3URefreshManager(object):
 		                                   etimer_class=etimer_class)
 
 	def cancel(self):
-		"""Zruší periodický bouquet refresh."""
+		"""Cancels the periodic bouquet refresh."""
 		if self._timer is not None:
 			self._stop_periodic(self._timer)
 			self._timer = None
 
 	def _epg_inject_tick(self):
-		"""FIX 1.0.0 (G): tick periodického EPG injectu. Lacný — len skontroluje
-		vek stampu (bouquet refresh EPG injektuje a stampuje tiež, takže po
-		čerstvom refreshi sa nič nerobí) a spustí inject_epg_only vo
-		vlastnom vlákne (nezdržiava BG worker / hlavné vlákno)."""
+		"""Tick of the periodic EPG inject. Cheap - it only checks the age of the
+		stamp (the bouquet refresh injects and stamps the EPG too, so nothing is
+		done after a fresh refresh) and starts inject_epg_only in its own thread
+		(doesn't hold up the BG worker / main thread)."""
 		interval = self._int('m3u_epg_inject_interval', 0)
 		if interval <= 0 or not self.can_run():
 			return
-		# FIX 1.0.0 (review): ak je na rade bouquet refresh (24h refresh a
-		# 4h tick sa raz za deň stretnú), EPG injektuje on — nesúťažiť
-		# s ním o _LOCK
+		# when a bouquet refresh is due (the 24h refresh and the 4h tick meet
+		# once a day), it injects the EPG itself - don't compete with it for
+		# _LOCK
 		if self.refresh_due():
 			self.log('[M3U-mgr] epg tick: bouquet refresh is due, leaving EPG to it')
 			return
@@ -990,10 +980,10 @@ class M3URefreshManager(object):
 		t.start()
 
 	def schedule_epg_inject(self, etimer_class=None, bgservice=None):
-		"""FIX 1.0.0 (G): periodický EPG-only inject podľa
-		m3u_epg_inject_interval. Predtým setting len gate-oval injection
-		pri bouquet refreshi a status riadok tvrdil "(every 4h)", ale nič
-		to neplánovalo — medzi 24h bouquet refreshami EPG vyprchalo."""
+		"""Periodic EPG-only inject by m3u_epg_inject_interval. Previously the
+		setting only gated the injection on the bouquet refresh and the status line
+		claimed "(every 4h)", but nothing scheduled it - the EPG expired between
+		the 24h bouquet refreshes."""
 		interval = self._int('m3u_epg_inject_interval', 0)
 		if interval <= 0:
 			self.log('[M3U-mgr] periodic EPG inject disabled')
@@ -1009,7 +999,7 @@ class M3URefreshManager(object):
 		                                       bgservice=bgservice)
 
 	def cancel_epg(self):
-		"""Zruší periodický EPG inject."""
+		"""Cancels the periodic EPG inject."""
 		if self._epg_timer is not None:
 			self._stop_periodic(self._epg_timer)
 			self._epg_timer = None
@@ -1018,29 +1008,3 @@ class M3URefreshManager(object):
 		self._stop = True
 		self.cancel()
 		self.cancel_epg()
-
-
-# -------------------------------------------------
-# Smoke test
-# -------------------------------------------------
-if __name__ == '__main__':
-	if len(sys.argv) < 2:
-		print('Usage: m3u_manager.py <m3u_url> [<epg_url>]')
-		sys.exit(1)
-
-	cfg = {
-		'enable_m3u_source': True,
-		'm3u_url': sys.argv[1],
-		'm3u_epg_url': sys.argv[2] if len(sys.argv) > 2 else '',
-		'm3u_service_type': '1',
-		'm3u_bouquet_name': 'IPTV M3U Test',
-		'm3u_picons_from_logo': False,
-		'm3u_refresh_interval': 0,
-	}
-
-	mgr = M3URefreshManager(
-		settings_getter=lambda k, d=None: cfg.get(k, d),
-		log=print,
-	)
-	ok = mgr.refresh_now()
-	print('Refresh OK:', ok)

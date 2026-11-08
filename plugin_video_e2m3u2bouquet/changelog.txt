@@ -1,4 +1,9 @@
 E2m3u2bouquet plugin pre archivCZSK
+Verzia 1.1 (08.11.2026)
+================================================================
+- ikona doplnku sa zobrazuje aj na starších prijímačoch (VTi, Python 2.7)
+- úprava kódu (komentáre v angličtine), bez zmeny funkcií
+
 Verzia 1.0.0 (27.09.2026) - PRVE STABILNE VYDANIE
 ================================================================
 

@@ -1,28 +1,27 @@
 # -*- coding: utf-8 -*-
 """
-DVR archive classifier — extracted from provider.py for maintainability
-(FIX 0.57.0, skyjet PR #22 review #4).
+DVR archive classifier.
 
-Klasifikuje TVH DVR nahrávky do kategórií (Filmy / Seriály / Spravodajstvo /
-Šou / Šport / Detské / Hudba / Umenie / Dokumenty / Hobby / Nezaradené)
-a sub-kategórií (Akčné / Krimi / Dráma / Sci-fi / atď.) pomocou:
+Classifies TVH DVR recordings into categories (Movies / Series / News /
+Show / Sport / Children / Music / Arts / Documentaries / Hobby / Other)
+and sub-categories (Action / Crime / Drama / Sci-fi / etc.) using:
 
-1. Channel-based hints (CT :D = detské, Sport = šport, ...)
+1. Channel-based hints (children channel = children, Sport = sport, ...)
 2. DVB-SI Level 1 content_type → category mapping
-3. Title corpus lookup (~1945 hand-curated titles z JSON)
-4. Keyword regex fallback v title/subtitle/description
-5. IMDb GraphQL lookup (optional, 0.54beta+) — opt-in cez settings
+3. Title corpus lookup (~1945 hand-curated titles from JSON)
+4. Keyword regex fallback in title/subtitle/description
+5. IMDb GraphQL lookup (optional) - opt-in via settings
 
-Public API (volá sa z provider.py):
+Public API (called from provider.py):
   - _classify_dvr_entry(entry) → (top_cat_id, sub_cat_id_or_None)
   - _determine_top_cat(entry) → top_cat_id
   - _movie_subgenre(entry) → mv_* sub-cat ID
   - _classify_all(entries) → (entries_by_top, entries_by_subcat, counts,
                               series_by_canonical, series_subcat_titles)
-  - _CAT_LABELS_ORDER, _MV_LABELS_ORDER — display labels (SK strings)
-  - Konstanty: _CAT_FILM, _CAT_SERIAL, ..., _MV_AKCNY, _MV_DRAMA, ...
+  - _CAT_LABELS_ORDER, _MV_LABELS_ORDER - display labels
+  - Constants: _CAT_FILM, _CAT_SERIAL, ..., _MV_AKCNY, _MV_DRAMA, ...
 
-Kompatibilita: Python 2.7 + Python 3.x. Žiadne f-strings, walrus, type hints.
+Compatibility: Python 2.7 + Python 3.x. No f-strings, walrus, type hints.
 """
 
 from __future__ import absolute_import, unicode_literals, print_function
@@ -32,50 +31,45 @@ import io
 import json
 import time
 
-# FIX 0.58.4: removed dead `from tools_archivczsk.string_utils import
-# strip_accents as _strip_accents_compat` — wrapper alias z PR #13 ktorý
-# nikde nepoužitý. `_strip_accents_lower()` má vlastnú impl s unicodedata.
-
-# FIX 0.70.1 (Juraj): N_() gettext no-op marker pre extrakciu prekladov.
-# Label stringy kategórií (Movies, Series, ...) sú definované TU v
-# classifier.py, ale preklad sa aplikuje až v provider.py cez self._().
-# Bez tohto markeru ich xgettext (rebuild_lang.sh) nenašiel ako prekladové
-# a označil ich v .po ako obsolete (#~), takže SK/CZ preklad sa neaplikoval
-# a v menu zostali anglické originály (Movies, Series, Sport, ...).
-# N_() vracia string nezmenený (za behu žiadny efekt), ale xgettext ho
-# rozpozná ako prekladový reťazec. rebuild_lang.sh treba spustiť s
-# keyword N_ (pozri poznámku v _CAT_LABELS_ORDER).
+# N_() gettext no-op marker for translation extraction.
+# The category label strings (Movies, Series, ...) are defined HERE in
+# classifier.py, but the translation is applied in provider.py via self._().
+# Without this marker xgettext (rebuild_lang.sh) wouldn't find them as
+# translatable and would mark them obsolete (#~) in the .po files.
+# N_() returns the string unchanged (no runtime effect), but xgettext
+# recognizes it as a translatable string. rebuild_lang.sh must be run with
+# keyword N_ (see the note at _CAT_LABELS_ORDER).
 def N_(s):
 	return s
 
-# FIX 0.57.0: callback-based logging cez framework cp.log_info(). Provider
-# nastaví callback pri __init__-e. Bez nastaveného callback-u (test mode)
-# log entries sú silenced.
+# Callback-based logging via the framework cp.log_info(). The provider
+# sets the callback in __init__. Without a callback (test mode)
+# the log entries are silenced.
 _LOG_CALLBACK = None
 
 def set_log_callback(callback):
-	"""Nastaviť log callback. Volá sa raz pri provider init."""
+	"""Sets the log callback. Called once on provider init."""
 	global _LOG_CALLBACK
 	_LOG_CALLBACK = callback if callable(callback) else None
 
 def _log(msg):
-	"""Log info-level message cez framework callback (ide do archivCZSK.log).
-	Silent ak callback nie je nastavený."""
+	"""Logs an info-level message via the framework callback (goes to archivCZSK.log).
+	Silent when no callback is set."""
 	try:
 		if _LOG_CALLBACK is not None:
 			_LOG_CALLBACK('[Tvheadend.classifier] ' + str(msg))
 	except Exception:
 		pass
 
-# Lazy IMDb lookup - imported on demand v _classify_dvr_entry() aby sa nevykonal
-# import pri load-e classifier-a (modul je opt-in cez online_metadata_lookup setting).
+# Lazy IMDb lookup - imported on demand in _classify_dvr_entry() so the import
+# doesn't run when the classifier is loaded (the module is opt-in via the online_metadata_lookup setting).
 
-import re as _re_dvr  # alias aby sa neprenášal _re v iných miestach
+import re as _re_dvr  # alias so _re isn't carried to other places
 import unicodedata as _unicodedata_dvr
 
 
-# FIX 0.57.0: lokálna kópia _ts() helper-a — predtým importovaný z provider.py,
-# čo by vytvorilo cyclical import. _ts je trivial timestamp extractor pre DVR entry.
+# local copy of the _ts() helper - importing it from provider.py would
+# create a cyclic import. _ts is a trivial timestamp extractor for a DVR entry.
 def _ts(e):
 	try:
 		return int(e.get('start_real') or e.get('start') or 0)
@@ -85,17 +79,16 @@ def _ts(e):
 
 
 
-# FIX 0.49d: Helper na strippe diakritiky a lower-case textu pred regex match.
-# Slovenské/české keyword matching by inak failovalo na "spr[á]vy" vs "sprav"
-# (a vs á sú rôzne znaky aj s IGNORECASE flagom). Riešenie: pre matching
-# si text aj keywords ponechávame bez diakritiky. Pridanie diakritiky v
-# keywordoch (každý znak ako alternácia [aá]) by zložitosť regexov výrazne
-# zhoršilo. Strippe je O(n) a O(15µs) per call — zanedbateľné.
+# Helper stripping diacritics and lower-casing text before a regex match.
+# Slovak/Czech keyword matching would otherwise fail on "spr[a-acute]vy" vs "sprav"
+# (different characters even with the IGNORECASE flag). Solution: for matching
+# both the text and the keywords are kept without diacritics. The strip
+# is O(n), negligible.
 def _strip_accents_lower(s):
-	"""Vráti text bez diakritiky a v lowercase. Pre regex match."""
+	"""Returns the text without diacritics and in lowercase. For regex matching."""
 	if not s:
 		return ''
-	# NFD: 'á' → 'a' + combining acute
+	# NFD: accented letter -> base letter + combining mark
 	nfd = _unicodedata_dvr.normalize('NFD', s)
 	# Filter combining marks (category Mn = Mark, nonspacing)
 	stripped = ''.join(c for c in nfd if _unicodedata_dvr.category(c) != 'Mn')
@@ -105,26 +98,23 @@ def _strip_accents_lower(s):
 # --------------------------------------------------------------------------
 # Regex patterns
 # --------------------------------------------------------------------------
-# "25/31 ..." v subtitle (CT/Nova OLD formát)
+# "25/31 ..." in the subtitle (old broadcaster format)
 _SUBTITLE_SERIES_PATTERN = _re_dvr.compile(r'^\s*\d+/\d+\b')
 
-# "(N)" alebo "(N) (XX)" na konci title — N je 1-9999 (epizoda alebo rok)
+# "(N)" or "(N) (XX)" at the end of the title - N is 1-9999 (episode or year)
 _TITLE_EPISODE_PATTERN = _re_dvr.compile(
 	r'\((\d{1,4})\)\s*(?:\([A-Z]{1,3}\))?\s*$'
 )
 
-# Single tech/audio/subtitle marker — rozšír ak narazíš na ďalší.
-# Pozn.: DTS-HD musí byť pred DTS aby alternace zachytila dlhšiu variantu.
+# Single tech/audio/subtitle marker - extend when another one shows up.
+# Note: DTS-HD must be before DTS so the alternation catches the longer variant.
 _TECH_MARKER = (
 	r'(?:DD5\.1|DTS-HD|DTS-MA|UHD|DTS|5\.1|7\.1|ST|HD|AD|SS|3D|DD|TT|P)'
 )
-# FIX 0.56beta (backport Kodi 1.0.2 fix): parens s 1+ tech markermi v
-# jednej zátvorke, oddelenými čiarkou alebo lomkou (s alebo bez whitespace).
-# Predtým regex match-oval len single token v zátvorke — kombinácie ako
-# "(AD,ST)" alebo "(HD, DD5.1)" nezachytil, ich rozdielne stripping
-# narúšalo episode grouping (rovnaký seriál s rôznymi tech flagmi
-# končil ako separate "samostatné" entries vedľa hlavnej skupiny).
-# Rieši napr.: "(AD,ST)", "(HD, DD5.1)", "(AD/ST)", "(AD, ST, HD)".
+# Parens with 1+ tech markers in one bracket, separated by a comma or
+# slash (with or without whitespace), e.g. "(AD,ST)", "(HD, DD5.1)",
+# "(AD/ST)", "(AD, ST, HD)". Otherwise the same series with different tech
+# flags would end up as separate entries next to the main group.
 _TECH_MARKER_PATTERN = _re_dvr.compile(
 	r'\s*\(\s*' + _TECH_MARKER +
 	r'(?:\s*[,/]\s*' + _TECH_MARKER + r')*\s*\)\s*',
@@ -133,14 +123,14 @@ _TECH_MARKER_PATTERN = _re_dvr.compile(
 
 
 def _strip_tech_markers(text):
-	"""Odstráni '(ST)', '(HD)', '(AD)', '(AD,ST)', '(HD, DD5.1)' atď. z textu."""
+	"""Removes '(ST)', '(HD)', '(AD)', '(AD,ST)', '(HD, DD5.1)' etc. from the text."""
 	if not text:
 		return ''
 	return _TECH_MARKER_PATTERN.sub(' ', text).strip()
 
 
 def _has_episode_suffix(title):
-	"""True ak title končí '(N)' a N je epizoda (nie rok 1900-2099)."""
+	"""True when the title ends with '(N)' and N is an episode (not a year 1900-2099)."""
 	clean = _strip_tech_markers(title)
 	m = _TITLE_EPISODE_PATTERN.search(clean)
 	if not m:
@@ -149,23 +139,23 @@ def _has_episode_suffix(title):
 		n = int(m.group(1))
 	except (ValueError, TypeError):
 		return False
-	# Rok výroby filmu (typicky 1900-2099) → toto nie je epizoda
+	# Production year of a movie (typically 1900-2099) -> not an episode
 	if 1900 <= n <= 2099:
 		return False
-	# Inak (1-1899, 2100+) → epizoda
+	# Otherwise (1-1899, 2100+) -> episode
 	if 1 <= n <= 9999:
 		return True
 	return False
 
 
 def _series_canonical_title(title):
-	"""Strip episode suffix + tech markers — aby sa epizódy toho istého seriálu
-	dali grupovať pod jeden názov.
+	"""Strips the episode suffix + tech markers - so episodes of the same series
+	can be grouped under one name.
 
 	"Otec Brown IV (1)"   → "Otec Brown IV"
 	"Otec Brown IV (2)"   → "Otec Brown IV"
 	"Cesty domů II (31) (ST)" → "Cesty domů II"
-	"Casablanca (1942)"   → "Casablanca (1942)"  (rok, nie epizoda)
+	"Casablanca (1942)"   -> "Casablanca (1942)"  (year, not an episode)
 	"""
 	if not title:
 		return ''
@@ -174,7 +164,7 @@ def _series_canonical_title(title):
 	if m:
 		try:
 			n = int(m.group(1))
-			# Strip iba ak N NIE JE rok výroby
+			# Strip only when N is NOT a production year
 			if not (1900 <= n <= 2099):
 				clean = clean[:m.start()].strip()
 		except (ValueError, TypeError):
@@ -183,7 +173,7 @@ def _series_canonical_title(title):
 
 
 # --------------------------------------------------------------------------
-# Top-level kategórie
+# Top-level categories
 # --------------------------------------------------------------------------
 _CAT_FILM           = 'film'
 _CAT_SERIAL         = 'serial'
@@ -197,7 +187,7 @@ _CAT_DOKUMENTY      = 'dokumenty'
 _CAT_HOBBY          = 'hobby'
 _CAT_INE            = 'ine'
 
-# DVB EIT content_type (top nibble) → naša kategória.
+# DVB EIT content_type (top nibble) -> our category.
 _CT_TO_CAT_BASE = {
 	2:  _CAT_SPRAVODAJSTVO,
 	3:  _CAT_SHOW,
@@ -205,15 +195,15 @@ _CT_TO_CAT_BASE = {
 	5:  _CAT_DETSKE,
 	6:  _CAT_HUDBA,
 	7:  _CAT_UMENIE,
-	8:  _CAT_SHOW,            # Social/Political magazíny → spojené so Show
+	8:  _CAT_SHOW,            # Social/Political magazines -> merged with Show
 	9:  _CAT_DOKUMENTY,
 	10: _CAT_HOBBY,
-	# 0, 1, 11 sa riešia inde:
-	#   1  = film vs seriál heuristika
+	# 0, 1, 11 are handled elsewhere:
+	#   1  = movie vs series heuristics
 	#   0, 11 = keyword fallback
 }
 
-# Poradie a slovenské label-y. FIX 0.49b: bez počtu (užívateľ chcel počty preč)
+# Order and labels.
 _CAT_LABELS_ORDER = (
 	(_CAT_FILM,           N_('Movies')),
 	(_CAT_SERIAL,         N_('Series')),
@@ -230,7 +220,7 @@ _CAT_LABELS_ORDER = (
 
 
 # --------------------------------------------------------------------------
-# Podžánre (sub-categories) pre Filmy a Seriály
+# Sub-genres (sub-categories) for Movies and Series
 # --------------------------------------------------------------------------
 _MV_AKCNY       = 'mv_akcny'
 _MV_DRAMA       = 'mv_drama'
@@ -260,9 +250,9 @@ _MOVIE_SUBCAT_LABELS = (
 	(_MV_INE,        N_('Other')),
 )
 
-# DVB genre byte → sub-kategória (ak je dostupný v entry.genre)
+# DVB genre byte -> sub-category (when available in entry.genre)
 _DVB_GENRE_TO_SUBCAT = {
-	# 0x10 (16) = Movie/drama general — bez ďalšieho upresnenia → keyword fallback
+	# 0x10 (16) = Movie/drama general - no further detail -> keyword fallback
 	0x11: _MV_KRIMI,       # Detective/Thriller
 	0x12: _MV_DOBRODR,     # Adventure/Western/War
 	0x13: _MV_SCIFI,       # SF/Fantasy/Horror
@@ -273,29 +263,21 @@ _DVB_GENRE_TO_SUBCAT = {
 	0x18: _MV_DRAMA,       # Adult — drama
 }
 
-# Pozn. (audit 1.0.0): tu bol komentár popisujúci funkcie
-# _dvb_l2_sport_subgenre / _dvb_l2_music_subgenre atď. pre DVB Level 2
-# nibble decoding. Tie funkcie v tomto module nikdy neexistovali —
-# podžánre non-film kategórií rieši výhradne keyword scan cez
-# _make_subgenre_fn. Komentár odstránený aby nemýlil.
-
-# Keyword regex → sub-kategória. PORADIE má význam: high-specificity first
-# (krimi pred drama atď.).
-# FIX 0.49d: keywords sú bez diakritiky a lowercase — match sa robí proti
-# strippnutemu textu (cez _strip_accents_lower). re.IGNORECASE flag tým
-# pádom nepotrebujeme.
-# Horror keyword pattern — checkuje SAMOSTATNE proti title (FIX 0.53beta).
-# Predtým bol horor v _KEYWORD_TO_SUBCAT spolu s ostatnými a matchol aj v
-# description ("hrůza války" → war film padol do Horor). Teraz: horor patrí
-# k filmu len ak slovo "horor/horror/desiv/hruz" je v title (nie subtitle,
-# nie description). Ostatné podžánre matchujú proti celému textu — sú menej
-# náchylné na false positives lebo "kriminálnik" v opise znamená naozaj krimi.
+# Keyword regex -> sub-category. The ORDER matters: high-specificity first
+# (crime before drama etc.).
+# The keywords are without diacritics and lowercase - the match runs against
+# the stripped text (via _strip_accents_lower), so the re.IGNORECASE flag
+# isn't needed.
+# Horror keyword pattern - checked SEPARATELY against the title only.
+# In the description it matched e.g. war films ("horrors of war"), so
+# horror applies only when the word is in the title (not subtitle,
+# not description). The other sub-genres match against the whole text - they
+# are less prone to false positives.
 _HORROR_TITLE_PATTERN = _re_dvr.compile(r'\b(horor|horror|desiv|hruz)')
 
-# Re-ordered _KEYWORD_TO_SUBCAT bez horor patternu (presunutý hore — FIX 0.53beta).
-# Tiež: specifickejšie žánre majú prednosť pred genericky horor — historické,
-# krimi, sci-fi, animované first. (Anyway, horor je teraz handled separately
-# in _movie_subgenre cez _HORROR_TITLE_PATTERN.)
+# _KEYWORD_TO_SUBCAT without the horror pattern (moved above).
+# More specific genres take precedence - historical,
+# crime, sci-fi, animated first.
 _KEYWORD_TO_SUBCAT = (
 	(_re_dvr.compile(r'\b(detektiv|kriminal|krimi|thriller|vraz|policajn|vysetrov)'),
 	 _MV_KRIMI),
@@ -321,7 +303,7 @@ _KEYWORD_TO_SUBCAT = (
 
 
 # --------------------------------------------------------------------------
-# Sport sub-kategórie (FIX 0.49c)
+# Sport sub-categories
 # --------------------------------------------------------------------------
 _SP_FUTBAL      = 'sp_futbal'
 _SP_HOKEJ       = 'sp_hokej'
@@ -355,85 +337,80 @@ _SPORT_SUBCAT_LABELS = (
 	(_SP_INE,         N_('Other')),
 )
 
-# Keyword → sport sub-cat. PORADIE má význam:
-#   - Sport news najprv (lebo "Sportovní noviny" by mohli matchovať aj iné)
-#   - Pak explicitné názvy športov (Basketbal:, Volejbal:, Hádzaná:)
-#   - Pak ligy a značky (UEFA, NHL, IIHF, MONACObet, ...)
-#   - Najmenej špecifické na koniec
-# FIX 0.49d: keywords bez diakritiky — text sa normalizuje pred match
+# Keyword -> sport sub-cat. The ORDER matters:
+#   - Sport news first (sport news titles could match others too)
+#   - Then explicit sport names (Basketball:, Volleyball:, Handball:)
+#   - Then leagues and brands (UEFA, NHL, IIHF, ...)
+#   - Least specific at the end
+# keywords without diacritics - the text is normalized before the match
 _SPORT_KEYWORD_TO_SUBCAT = (
-	# Sport news — high priority pred individual sport keywords
+	# Sport news - high priority before individual sport keywords
 	(_re_dvr.compile(r'\b(sportovni\s+noviny|sportove\s+noviny|sport\s+news|'
 	                 r'spravy\s+zo\s+sportu|sportovni\s+studio|sports?\s+report|'
 	                 r'polední\s+sport|odpoledni\s+sport)'),
 	 _SP_NEWS),
-	# Hokej — IIHF, NHL, KHL, hokej, hockey, ZOH hokej
+	# Ice hockey - IIHF, NHL, KHL, hockey, Olympic hockey
 	(_re_dvr.compile(r'\b(hokej|hockey|nhl|iihf|khl|hokejov)'),
 	 _SP_HOKEJ),
-	# Bojové športy pred futbalom kvôli "UFC"
+	# Combat sports before football because of "UFC"
 	(_re_dvr.compile(r'\b(ufc|mma|oktagon|pml|kickbox|k-1|judo|karate|wrestl|'
 	                 r'zapas|sumo|taekwon|grappling)'),
 	 _SP_BOJOVE),
 	(_re_dvr.compile(r'\bbox(er|ing|u|y)?\b'),
 	 _SP_BOJOVE),
-	# Futbal — UEFA, MONACObet, Niké liga, Premier League, Bundesliga, La Liga
+	# Football - UEFA, leagues, Premier League, Bundesliga, La Liga
 	(_re_dvr.compile(r'\b(futbal|football|uefa|monacobet|nike\s+liga|niké\s+liga|'
 	                 r'tipsport\s+liga|fortuna\s+liga|premier\s+league|bundesliga|'
 	                 r'la\s+liga|champion(s)?\s+league|europa\s+league|conference\s+league|'
 	                 r'ligue\s+1|serie\s+a\b|el\s+uefa|cl\s+uefa)'),
 	 _SP_FUTBAL),
-	# Basketbal
+	# Basketball
 	(_re_dvr.compile(r'\b(basketbal|basketbol|nba|euroliga\s+basketbal|sbl|wnba)'),
 	 _SP_BASKETBAL),
-	# Volejbal
+	# Volleyball
 	(_re_dvr.compile(r'\b(volejbal|volleyball)'),
 	 _SP_VOLEJBAL),
-	# Hádzaná
+	# Handball
 	(_re_dvr.compile(r'\b(hadzana|handball)'),
 	 _SP_HADZANA),
-	# Tenis
+	# Tennis
 	(_re_dvr.compile(r'\b(tenis|tennis|atp|wta|wimbledon|roland\s+garros|'
 	                 r'us\s+open|australian\s+open|french\s+open)'),
 	 _SP_TENIS),
-	# Cyklistika
+	# Cycling
 	(_re_dvr.compile(r'\b(cyklist|tour\s+de\s+france|giro\s+d|vuelta)'),
 	 _SP_CYKLISTIKA),
 	# Motorsport
 	(_re_dvr.compile(r'\b(formula|formule|f1\b|motogp|wrc|rally|nascar|'
 	                 r'moto2|moto3|velka\s+cena|grand\s+prix)'),
 	 _SP_MOTORSPORT),
-	# Zimné športy — ZOH, lyžovanie, biatlon, snowboard, Cortina
+	# Winter sports - Olympics, skiing, biathlon, snowboard
 	(_re_dvr.compile(r'\b(zoh|olympi.*zimn|zimn.*olympi|lyzov|lyziarsk|'
 	                 r'biatlon|snowboard|sjazd|slalom|krasokorcul|cortina\s+2026|'
 	                 r'milano\s+cortina)'),
 	 _SP_ZIMNE),
-	# Vodné športy
+	# Water sports
 	(_re_dvr.compile(r'\b(kanoistik|plavan|plav(ec|ky)|jachting|surf|veslov|'
 	                 r'kayaking|swimming|vodn[ey]\s+polo|vodne\s+slalom|'
 	                 r'rychlostna\s+kanoistik)'),
 	 _SP_VODNE),
-	# Atletika
+	# Athletics
 	(_re_dvr.compile(r'\b(atletik|atletic|athletics|maraton|marathon|'
 	                 r'beh\s+na|skok\s+do|hod\s+ostepom|dialk)'),
 	 _SP_ATLETIKA),
 )
 
 
-# FIX 0.50beta: pred 0.50 mal každý sub-žáner top kategórie (Šport,
-# Spravodajstvo, Šou, Detské, Hudba, Umenie, Dokumenty, Hobby) vlastnú
-# 9-riadkovú funkciu _XYZ_subgenre(entry) s úplne identickou body
-# logikou (compose text → strip_accents_lower → regex iter → return).
-# Celkom 9 takmer identických definícií, ~80 riadkov boilerplate-u.
-# FIX 0.50beta: nahradené factory funkciou `_make_subgenre_fn(patterns,
-# default)`, ktorá vráti closure s identickou semantikou. Public mená
-# funkcií (_sport_subgenre, _news_subgenre, ...) ostávajú zachované —
-# používame ich v _SUBCAT_REGISTRY a v UI flow.
+# Factory `_make_subgenre_fn(patterns, default)` returns a closure for the
+# sub-genre classification of a top category. The public function names
+# (_sport_subgenre, _news_subgenre, ...) are used in _SUBCAT_REGISTRY and
+# in the UI flow.
 def _make_subgenre_fn(patterns, default_subcat):
-	"""Vyrobí subgenre-classifier closure pre dané keyword patterns +
-	fallback subcat. Text na klasifikáciu sa skladá z disp_title +
-	disp_subtitle + disp_description + channelname, normalizuje sa
-	bez diakritiky a lowercase, pak iteruje cez regex patterns
-	v poradí (poradie = priorita)."""
+	"""Creates a subgenre classifier closure for the given keyword patterns +
+	fallback subcat. The text for the classification is composed of disp_title +
+	disp_subtitle + disp_description + channelname, normalized
+	without diacritics and lowercase, then iterates over the regex patterns
+	in order (order = priority)."""
 	def _classify(entry):
 		text = ((entry.get('disp_title') or '') + ' ' +
 		        (entry.get('disp_subtitle') or '') + ' ' +
@@ -453,21 +430,21 @@ _sport_subgenre = _make_subgenre_fn(_SPORT_KEYWORD_TO_SUBCAT, _SP_INE)
 
 
 # ==========================================================================
-# FIX 0.49d: Podžánre pre ostatné top kategórie
-# (Spravodajstvo, Šou/Relácie, Detské, Hudba, Umenie, Dokumenty, Voľný čas)
+# Sub-genres for the other top categories
+# (News, Show, Children, Music, Arts, Documentaries, Hobby)
 # ==========================================================================
-# Pre tieto kategórie nepotrebujeme DVB genre mapovanie (nie je definované
-# pre sub-žánre v týchto top-cat-och) ani channel-based hints (môžu prísť
-# z hociakého kanála). Použijeme len keyword scan v title + subtitle +
-# description + channelname. PORADIE keywordov má význam — specific najprv.
+# These categories need no DVB genre mapping (not defined
+# for sub-genres of these top categories) nor channel-based hints (they can
+# come from any channel). Only a keyword scan in title + subtitle +
+# description + channelname. The keyword ORDER matters - specific first.
 # ==========================================================================
 
-# -------- Spravodajstvo (News) --------
-_NW_HLAVNE      = 'nw_hlavne'        # Hlavné správy bulletinu
-_NW_POLITIKA    = 'nw_politika'      # Politické diskusie, komentáre
-_NW_KRIMI       = 'nw_krimi'         # Krimi noviny, investigatíva
-_NW_MAGAZINY    = 'nw_magaziny'      # Spravodajské magazíny
-_NW_POCASIE     = 'nw_pocasie'       # Počasie
+# -------- News --------
+_NW_HLAVNE      = 'nw_hlavne'        # Main news bulletins
+_NW_POLITIKA    = 'nw_politika'      # Political discussions, commentary
+_NW_KRIMI       = 'nw_krimi'         # Crime news, investigative
+_NW_MAGAZINY    = 'nw_magaziny'      # News magazines
+_NW_POCASIE     = 'nw_pocasie'       # Weather
 _NW_INE         = 'nw_ine'
 
 _NEWS_SUBCAT_LABELS = (
@@ -502,13 +479,13 @@ _NEWS_KEYWORD_TO_SUBCAT = (
 _news_subgenre = _make_subgenre_fn(_NEWS_KEYWORD_TO_SUBCAT, _NW_INE)
 
 
-# -------- Šou / Relácie (Show) --------
-_SH_REALITY     = 'sh_reality'       # Reality show — Farmer, Survivor
+# -------- Show --------
+_SH_REALITY     = 'sh_reality'       # Reality show
 _SH_TALK        = 'sh_talk'          # Talk show
-_SH_SUTAZ       = 'sh_sutaz'         # Súťažné show — talent, X Factor
-_SH_KUCHARSKE   = 'sh_kucharske'     # Kuchárske — MasterChef, Ano šéfe
-_SH_ZABAVA      = 'sh_zabava'        # Humor, satira, estráda
-_SH_MAGAZINY    = 'sh_magaziny'      # Magazíny ako Klíč, Reflex
+_SH_SUTAZ       = 'sh_sutaz'         # Competition shows - talent
+_SH_KUCHARSKE   = 'sh_kucharske'     # Cooking shows
+_SH_ZABAVA      = 'sh_zabava'        # Humor, satire, variety
+_SH_MAGAZINY    = 'sh_magaziny'      # Magazines
 _SH_INE         = 'sh_ine'
 
 _SHOW_SUBCAT_LABELS = (
@@ -522,7 +499,7 @@ _SHOW_SUBCAT_LABELS = (
 )
 
 _SHOW_KEYWORD_TO_SUBCAT = (
-	# Kuchárske najprv (lebo "show" v texte by ich zachytilo)
+	# Cooking first ("show" in the text would catch them)
 	(_re_dvr.compile(r'\b(kucharsk|masterchef|hell\'?s\s+kitchen|'
 	                 r'ano,?\s+sefe|jamie\s+oliver|recept|kuchar|kucharka|'
 	                 r'gordon\s+ramsay)'),
@@ -532,7 +509,7 @@ _SHOW_KEYWORD_TO_SUBCAT = (
 	                 r'rande|love\s+island|vyzva\b|prezit|hlada\s+sa|holky\s+z|'
 	                 r'mama\s+ja\s+chcem)'),
 	 _SH_REALITY),
-	# Súťažné show / talenty
+	# Competitions / talent shows
 	(_re_dvr.compile(r'\b(talent\b|x\s?factor|got\s+talent|the\s+voice|'
 	                 r'superstar|tvoja\s+tvar|hviezda|dancing\s+with|'
 	                 r'cesko\s+slovenska|stardance|let\'?s\s+dance)'),
@@ -541,12 +518,12 @@ _SHOW_KEYWORD_TO_SUBCAT = (
 	(_re_dvr.compile(r'\b(talk\s?show|show\s+jana\s+krausa|late\s+night|'
 	                 r'kraus\b|particka|cestou\s+necestou|vy(2|3|4)\s+show)'),
 	 _SH_TALK),
-	# Magazíny (vrátane Klíč, Reflex, lifestyle)
+	# Magazines (including lifestyle)
 	(_re_dvr.compile(r'\b(magazin|reflex\b|zivot\s+v\s+luxuse|'
 	                 r'plus\s+7\s+dni|5\s+proti\s+5|inkognito|klic|'
 	                 r'lifestyle|polopate)'),
 	 _SH_MAGAZINY),
-	# Zábava / humor
+	# Entertainment / humor
 	(_re_dvr.compile(r'\b(zabavn|humor|estrad|skecz|stand-?up|parodi|'
 	                 r'sranda|veselohra|kabaret|satira)'),
 	 _SH_ZABAVA),
@@ -556,11 +533,11 @@ _SHOW_KEYWORD_TO_SUBCAT = (
 _show_subgenre = _make_subgenre_fn(_SHOW_KEYWORD_TO_SUBCAT, _SH_INE)
 
 
-# -------- Detské (Children) --------
-_CH_ANIMAK      = 'ch_animak'        # Animované, kreslené
-_CH_ROZPRAVKY   = 'ch_rozpravky'     # Rozprávky, pohádky
-_CH_VZDELAVAC   = 'ch_vzdelavac'     # Vzdelávacie (Kouzelná školka)
-_CH_FILMY       = 'ch_filmy'         # Detské filmy
+# -------- Children --------
+_CH_ANIMAK      = 'ch_animak'        # Animated, cartoons
+_CH_ROZPRAVKY   = 'ch_rozpravky'     # Fairy tales
+_CH_VZDELAVAC   = 'ch_vzdelavac'     # Educational
+_CH_FILMY       = 'ch_filmy'         # Children's movies
 _CH_INE         = 'ch_ine'
 
 _CHILDREN_SUBCAT_LABELS = (
@@ -589,12 +566,12 @@ _CHILDREN_KEYWORD_TO_SUBCAT = (
 _children_subgenre = _make_subgenre_fn(_CHILDREN_KEYWORD_TO_SUBCAT, _CH_INE)
 
 
-# -------- Hudba (Music) --------
-_MU_KLASIKA     = 'mu_klasika'       # Klasická hudba, opera
-_MU_KONCERT     = 'mu_koncert'       # Koncerty (pop/rock/jazz)
-_MU_HITY        = 'mu_hity'          # Hitparáda, popové show
-_MU_FOLK        = 'mu_folk'          # Folk, country, ľudovka
-_MU_MAGAZINY    = 'mu_magaziny'      # Hudobné magazíny
+# -------- Music --------
+_MU_KLASIKA     = 'mu_klasika'       # Classical music, opera
+_MU_KONCERT     = 'mu_koncert'       # Concerts (pop/rock/jazz)
+_MU_HITY        = 'mu_hity'          # Charts, pop shows
+_MU_FOLK        = 'mu_folk'          # Folk, country
+_MU_MAGAZINY    = 'mu_magaziny'      # Music magazines
 _MU_INE         = 'mu_ine'
 
 _MUSIC_SUBCAT_LABELS = (
@@ -628,11 +605,11 @@ _MUSIC_KEYWORD_TO_SUBCAT = (
 _music_subgenre = _make_subgenre_fn(_MUSIC_KEYWORD_TO_SUBCAT, _MU_INE)
 
 
-# -------- Umenie / Kultúra (Arts) --------
-_AR_DIVADLO     = 'ar_divadlo'       # Divadlo, opera
-_AR_FILM        = 'ar_film'          # Filmové umenie, dokumenty o filme
-_AR_VYTVARNE    = 'ar_vytvarne'      # Výtvarné umenie
-_AR_LITERATURA  = 'ar_literatura'    # Literatúra, knihy
+# -------- Arts / Culture --------
+_AR_DIVADLO     = 'ar_divadlo'       # Theatre, opera
+_AR_FILM        = 'ar_film'          # Film art, documentaries about film
+_AR_VYTVARNE    = 'ar_vytvarne'      # Visual arts
+_AR_LITERATURA  = 'ar_literatura'    # Literature, books
 _AR_INE         = 'ar_ine'
 
 _ARTS_SUBCAT_LABELS = (
@@ -662,13 +639,13 @@ _ARTS_KEYWORD_TO_SUBCAT = (
 _arts_subgenre = _make_subgenre_fn(_ARTS_KEYWORD_TO_SUBCAT, _AR_INE)
 
 
-# -------- Dokumenty / Vzdelávacie (Documentaries) --------
-_DC_PRIRODA     = 'dc_priroda'       # Príroda, zvieratá
-_DC_HISTORIA    = 'dc_historia'      # História, archeológia
-_DC_VEDA        = 'dc_veda'          # Veda, technika, vesmír
-_DC_CESTOPIS    = 'dc_cestopis'      # Cestopis, geografia
-_DC_SPOLOCNOST  = 'dc_spolocnost'    # Spoločnosť, ekonomika, politika
-_DC_OSOBNOSTI   = 'dc_osobnosti'     # Biografie, portréty
+# -------- Documentaries / Education --------
+_DC_PRIRODA     = 'dc_priroda'       # Nature, animals
+_DC_HISTORIA    = 'dc_historia'      # History, archaeology
+_DC_VEDA        = 'dc_veda'          # Science, technology, space
+_DC_CESTOPIS    = 'dc_cestopis'      # Travel, geography
+_DC_SPOLOCNOST  = 'dc_spolocnost'    # Society, economy, politics
+_DC_OSOBNOSTI   = 'dc_osobnosti'     # Biographies, portraits
 _DC_INE         = 'dc_ine'
 
 _DOCS_SUBCAT_LABELS = (
@@ -710,14 +687,14 @@ _DOCS_KEYWORD_TO_SUBCAT = (
 _docs_subgenre = _make_subgenre_fn(_DOCS_KEYWORD_TO_SUBCAT, _DC_INE)
 
 
-# -------- Voľný čas / Hobby --------
-_HB_ZAHRADA     = 'hb_zahrada'       # Záhrada
-_HB_BYVANIE     = 'hb_byvanie'       # Bývanie, renovácie
-_HB_VARENIE     = 'hb_varenie'       # Vaření (hobby — nie show)
-_HB_AUTO        = 'hb_auto'          # Auto, moto, technika
-_HB_CESTOVANIE  = 'hb_cestovanie'    # Cestovanie
-_HB_ZDRAVIE     = 'hb_zdravie'       # Zdravie, životospráva, fitness
-_HB_DIY         = 'hb_diy'           # DIY, kutilstvo
+# -------- Leisure / Hobby --------
+_HB_ZAHRADA     = 'hb_zahrada'       # Garden
+_HB_BYVANIE     = 'hb_byvanie'       # Housing, renovations
+_HB_VARENIE     = 'hb_varenie'       # Cooking (hobby - not a show)
+_HB_AUTO        = 'hb_auto'          # Cars, motorbikes, technology
+_HB_CESTOVANIE  = 'hb_cestovanie'    # Travel
+_HB_ZDRAVIE     = 'hb_zdravie'       # Health, lifestyle, fitness
+_HB_DIY         = 'hb_diy'           # DIY
 _HB_INE         = 'hb_ine'
 
 _HOBBY_SUBCAT_LABELS = (
@@ -761,14 +738,14 @@ _hobby_subgenre = _make_subgenre_fn(_HOBBY_KEYWORD_TO_SUBCAT, _HB_INE)
 
 
 # --------------------------------------------------------------------------
-# Title corpus (FIX 0.53beta — z Kodi 1.0.6)
+# Title corpus
 # --------------------------------------------------------------------------
-# Statický corpus filmov a seriálov v každom žánri + lokalizované sk/cs
-# preklady. Klasifikátor sa pýta corpus-u PRED keyword scan-om — title-based
-# match je spoľahlivejší ako "drama" keyword v opise.
+# Static corpus of movies and series in every genre + localized sk/cs
+# translations. The classifier asks the corpus BEFORE the keyword scan - a title-based
+# match is more reliable than a "drama" keyword in the description.
 #
-# Corpus súbor: resources/title_genre_corpus.json relatívne k provider.py.
-# Lazy načítanie pri prvom volaní. Bez I/O ak corpus chýba (graceful fallback).
+# Corpus file: resources/title_genre_corpus.json relative to provider.py.
+# Loaded lazily on the first call. No I/O when the corpus is missing (graceful fallback).
 _CORPUS_CODE_TO_SUBCAT = {
 	'ak': _MV_AKCNY,
 	'ko': _MV_KOMEDIA,
@@ -785,16 +762,16 @@ _CORPUS_CODE_TO_SUBCAT = {
 
 _CORPUS_STATE = {
 	'loaded': False,
-	'titles': {},    # normalized_title → subcat constant
+	'titles': {},    # normalized_title -> subcat constant
 	'load_error': None,
 	'meta': None,
 }
 
 
 def _corpus_path():
-	"""Vráti absolútnu cestu k corpus JSON súboru.
+	"""Returns the absolute path to the corpus JSON file.
 
-	provider.py je v plugin_video_tvheadend/, corpus je v
+	provider.py is in plugin_video_tvheadend/, the corpus is in
 	plugin_video_tvheadend/resources/.
 	"""
 	here = os.path.dirname(os.path.abspath(__file__))
@@ -802,10 +779,10 @@ def _corpus_path():
 
 
 def _load_corpus_if_needed():
-	"""Lazy načítanie corpus-u. Idempotentné — volá sa pred každým lookup-om."""
+	"""Lazy corpus loading. Idempotent - called before every lookup."""
 	if _CORPUS_STATE['loaded']:
 		return
-	_CORPUS_STATE['loaded'] = True  # set early — jeden pokus o load, no retry loop
+	_CORPUS_STATE['loaded'] = True  # set early - one load attempt, no retry loop
 	path = _corpus_path()
 	try:
 		with io.open(path, 'r', encoding='utf-8') as f:
@@ -834,13 +811,13 @@ def _load_corpus_if_needed():
 		pass
 
 
-# Regex na odstránenie "(YYYY)" suffixu — corpus tituly tento suffix nemajú.
+# Regex removing the "(YYYY)" suffix - corpus titles don't have it.
 _TITLE_YEAR_SUFFIX = _re_dvr.compile(r'\s*\(\s*(?:19|20)\d{2}\s*\)\s*$')
 
 
 def _canonical_title_for_corpus(title):
-	"""Normalizuje title pre corpus lookup. Musí ladiť s normalizáciou
-	použitou pri tvorbe corpus JSON-u."""
+	"""Normalizes a title for the corpus lookup. Must match the normalization
+	used when creating the corpus JSON."""
 	if not title:
 		return ''
 	t = _strip_tech_markers(title)
@@ -850,7 +827,7 @@ def _canonical_title_for_corpus(title):
 
 
 def _corpus_subgenre_match(entry):
-	"""Vráti subcat constant ak title match-ne v corpuse, inak None."""
+	"""Returns the subcat constant when the title matches in the corpus, otherwise None."""
 	_load_corpus_if_needed()
 	titles = _CORPUS_STATE['titles']
 	if not titles:
@@ -863,12 +840,12 @@ def _corpus_subgenre_match(entry):
 
 
 # --------------------------------------------------------------------------
-# Registry: mapuje top_cat → (labels, subgenre_fn)
-# Použité v archive_by_category na rozhodnutie či pridať podžánre menu
+# Registry: maps top_cat -> (labels, subgenre_fn)
+# Used in archive_by_category to decide whether to add a sub-genre menu
 # --------------------------------------------------------------------------
 _SUBCAT_REGISTRY = {
-	_CAT_FILM:           (_MOVIE_SUBCAT_LABELS,    None),   # špeciálne — viď archive
-	_CAT_SERIAL:         (_MOVIE_SUBCAT_LABELS,    None),   # špeciálne — viď archive
+	_CAT_FILM:           (_MOVIE_SUBCAT_LABELS,    None),   # special - see archive
+	_CAT_SERIAL:         (_MOVIE_SUBCAT_LABELS,    None),   # special - see archive
 	_CAT_SPORT:          (_SPORT_SUBCAT_LABELS,    _sport_subgenre),
 	_CAT_SPRAVODAJSTVO:  (_NEWS_SUBCAT_LABELS,     _news_subgenre),
 	_CAT_SHOW:           (_SHOW_SUBCAT_LABELS,     _show_subgenre),
@@ -881,23 +858,17 @@ _SUBCAT_REGISTRY = {
 
 
 def _movie_subgenre(entry):
-	"""Vráti sub-kategóriu pre film/seriál.
+	"""Returns the sub-category for a movie/series.
 
-	Logika:
-	1. DVB genre byte (ak je dostupný) → primary signal
-	2. Title corpus match (~1945 hand-curated titulov) → confident sub-genre.
-	   Pokrýva sci-fi franchise (Duna, Star Wars, Matrix, Avatar, Marvel/DC,
-	   Terminator, atď.) + iné žánre.
+	Logic:
+	1. DVB genre byte (when available) -> primary signal
+	2. Title corpus match (~1945 hand-curated titles) -> confident sub-genre.
+	   Covers sci-fi franchises (Dune, Star Wars, Matrix, Avatar, Marvel/DC,
+	   Terminator, etc.) + other genres.
 	3. Keyword scan title + subtitle + description → secondary signal
-	4. Horror — len v title (FIX 0.53beta: bez tohto matchol aj v opise
-	   "hrůza války" → war film padol do Horor)
-	5. Inak _MV_INE
-
-	FIX 0.57.0 (skyjet PR #22 review #14): odstránený _TITLE_SCIFI_PATTERNS
-	regex zoznam 38 patternov ako 2. krok pred corpus — bol redundant,
-	všetkých 38 patternov má match v corpuse. Skyjet's poznámka "buď
-	univerzálne alebo vôbec" — corpus je univerzálnejší (+ IMDb lookup
-	ako 3. layer pre missing tituly).
+	4. Horror - only in the title (otherwise war films in the description
+	   ended up in Horror)
+	5. Otherwise _MV_INE
 	"""
 	# 1) DVB genre check
 	for g in (entry.get('genre') or []):
@@ -914,7 +885,7 @@ def _movie_subgenre(entry):
 	if corpus_sub is not None:
 		return corpus_sub
 
-	# 3) Specifickejšie keyword scan
+	# 3) More specific keyword scan
 	text = ((entry.get('disp_title') or '') + ' ' +
 	        (entry.get('disp_subtitle') or '') + ' ' +
 	        (entry.get('disp_description') or ''))
@@ -925,9 +896,7 @@ def _movie_subgenre(entry):
 		if pattern.search(text):
 			return subcat
 
-	# 4) Horror — len v title
-	# FIX 0.57.0: title_only definíciu sme potrebovali samostatne lebo
-	# franchise step (kde bola predtým definovaná) bol odstránený.
+	# 4) Horror - only in the title
 	title_only = _strip_accents_lower(entry.get('disp_title') or '')
 	if title_only and _HORROR_TITLE_PATTERN.search(title_only):
 		return _MV_HOROR
@@ -936,13 +905,13 @@ def _movie_subgenre(entry):
 
 
 # --------------------------------------------------------------------------
-# Channel-based hints (FIX 0.49b)
+# Channel-based hints
 # --------------------------------------------------------------------------
-# Niektoré kanály majú jednoznačnú orientáciu žánru — táto orientácia je
-# spoľahlivejšia ako DVB content_type ktorý broadcast environment občas
-# vypĺňa zle. Substring match v channelname (case-insensitive).
+# Some channels have an unambiguous genre orientation - it is more
+# reliable than the DVB content_type, which broadcasters sometimes
+# fill in wrongly. Substring match in channelname (case-insensitive).
 _CHANNEL_TOP_HINTS = (
-	# Deti — CT :D, JOJ-ko, Disney, Nick atď.
+	# Children channels
 	('ct :d',       _CAT_DETSKE),
 	('ct d-art',    _CAT_DETSKE),
 	('ct d/art',    _CAT_DETSKE),
@@ -955,13 +924,13 @@ _CHANNEL_TOP_HINTS = (
 	('boomerang',   _CAT_DETSKE),
 	('baby tv',     _CAT_DETSKE),
 	('duck tv',     _CAT_DETSKE),
-	# Šport — substring 'sport' chytí Premier Sport, Nova Sport, Eurosport...
+	# Sport - substring 'sport' catches all sport channels
 	('sport',       _CAT_SPORT),
 	('eurosport',   _CAT_SPORT),
 	('digi sport',  _CAT_SPORT),
 	('nova sport',  _CAT_SPORT),
 	('o2 sport',    _CAT_SPORT),
-	# Spravodajstvo
+	# News
 	('cnn',         _CAT_SPRAVODAJSTVO),
 	('bbc news',    _CAT_SPRAVODAJSTVO),
 	('bbc world',   _CAT_SPRAVODAJSTVO),
@@ -969,7 +938,7 @@ _CHANNEL_TOP_HINTS = (
 	('ct24',        _CAT_SPRAVODAJSTVO),
 	('ct 24',       _CAT_SPRAVODAJSTVO),
 	('euronews',    _CAT_SPRAVODAJSTVO),
-	# Hudba
+	# Music
 	('ocko',        _CAT_HUDBA),
 	('now 80',      _CAT_HUDBA),
 	('now 90',      _CAT_HUDBA),
@@ -977,13 +946,13 @@ _CHANNEL_TOP_HINTS = (
 	('mtv',         _CAT_HUDBA),
 	('vh1',         _CAT_HUDBA),
 	('mezzo',       _CAT_HUDBA),
-	# Dokumentárne kanály (FIX 0.53beta — z Kodi 1.0.4 portu).
-	# Broadcasters často taggujú obsah na týchto kanáloch ako ct=1
-	# (Movie/Drama) alebo ct=2 (News), čo nie je presné — drvivá väčšina
-	# obsahu je documentary. Pre ct=0/1/2/9 doc channel hint vyhráva
-	# (riešené v _determine_top_cat). Pre ct=3-10 explicit DVB tag
-	# (Šport/Hudba/Šou) zostáva — športové news na doc kanáli má zmysel
-	# klasifikovať podľa DVB tagu, nie ako documentary.
+	# Documentary channels.
+	# Broadcasters often tag content on these channels as ct=1
+	# (Movie/Drama) or ct=2 (News), which isn't accurate - the vast majority
+	# is documentary. For ct=0/1/2/9 the doc channel hint wins
+	# (handled in _determine_top_cat). For ct=3-10 the explicit DVB tag
+	# (Sport/Music/Show) stays - sport news on a doc channel makes sense
+	# to classify by the DVB tag, not as documentary.
 	('discovery',         _CAT_DOKUMENTY),
 	('viasat history',    _CAT_DOKUMENTY),
 	('viasat explore',    _CAT_DOKUMENTY),
@@ -1001,30 +970,28 @@ _CHANNEL_TOP_HINTS = (
 	('docubox',           _CAT_DOKUMENTY),
 	('crime+investigation', _CAT_DOKUMENTY),
 	('crime + investigation', _CAT_DOKUMENTY),
-	# Krimi kanály — strong hint pre Filmy/Seriály sub-žáner
-	# (HANDLED v _channel_subgenre_hint nižšie, nie tu — to je sub override)
+	# Crime channels - strong hint for the Movies/Series sub-genre
+	# (HANDLED in _channel_subgenre_hint below, not here - that is a sub override)
 )
 
-# Channel name → movie/serial sub-genre hint (silnejší než keyword scan)
+# Channel name -> movie/series sub-genre hint (stronger than the keyword scan)
 _CHANNEL_SUBCAT_HINTS = (
-	('krimi',       _MV_KRIMI),       # JOJ KRIMI, Nova Krimi, Prima Krimi
-	('action',      _MV_AKCNY),       # Nova Action
-	('romantica',   _MV_ROMANTIKA),   # Nova Romantica
+	('krimi',       _MV_KRIMI),       # crime channels
+	('action',      _MV_AKCNY),       # action channels
+	('romantica',   _MV_ROMANTIKA),   # romance channels
 	('romantika',   _MV_ROMANTIKA),
-	('comedy',      _MV_KOMEDIA),     # Comedy Central
-	('cinema',      None),             # Nova Cinema, AXN Cinema — generic film
+	('comedy',      _MV_KOMEDIA),     # comedy channels
+	('cinema',      None),             # generic movie channels
 	('horror',      _MV_HOROR),
 	('history',     _MV_HISTORICKY),
 )
 
 
 def _channel_top_hint(entry):
-	"""Vráti top-level kategóriu na základe channelname, alebo None.
+	"""Returns the top-level category based on channelname, or None.
 
-	FIX 1.0.0 (audit): normalizácia cez _strip_accents_lower namiesto
-	obyčajného .lower(). Hinty sú písané bez diakritiky ('ct :d', 'ct24',
-	'decko'), takže reálne názvy kanálov 'ČT :D', 'ČT24', 'Déčko' sa
-	NIKDY nenamatchovali a padali do keyword fallbacku.
+	Normalized via _strip_accents_lower, because the hints are written without
+	diacritics, so real channel names with diacritics match too.
 	"""
 	ch = _strip_accents_lower(entry.get('channelname') or '')
 	if not ch:
@@ -1036,8 +1003,8 @@ def _channel_top_hint(entry):
 
 
 def _channel_subgenre_hint(entry):
-	"""Vráti sub-kategóriu na základe channelname, alebo None.
-	FIX 1.0.0 (audit): rovnaká normalizácia ako v _channel_top_hint."""
+	"""Returns the sub-category based on channelname, or None.
+	Same normalization as in _channel_top_hint."""
 	ch = _strip_accents_lower(entry.get('channelname') or '')
 	if not ch:
 		return None
@@ -1048,21 +1015,21 @@ def _channel_subgenre_hint(entry):
 
 
 # --------------------------------------------------------------------------
-# Series detection (FIX 0.49b: rozšírené)
+# Series detection
 # --------------------------------------------------------------------------
-# Keywords v description ktoré naznačujú seriál (Czech/Slovak)
+# Keywords in the description that indicate a series (Czech/Slovak)
 _SERIES_KEYWORDS = ('seriál', 'série', ' díl ', 'epizoda', 'epizóda',
                     'season ', 'episode ')
 
 
 def _is_series_entry(entry):
-	"""True ak je entry seriálom (na základe akéhokoľvek dostupného signálu).
+	"""True when the entry is a series (based on any available signal).
 
-	Detekuje 4 vzory:
-	  1) "25/31 ..." v subtitle (CT/Nova old format)
-	  2) "...(N)" sufix v title kde N nie je rok (Otec Brown IV (1))
-	  3) episode_disp non-empty (TVH má explicit episode info)
-	  4) keyword 'seriál'/'díl'/'epizoda' v description
+	Detects 4 patterns:
+	  1) "25/31 ..." in the subtitle (old broadcaster format)
+	  2) "...(N)" suffix in the title where N isn't a year
+	  3) episode_disp non-empty (TVH has explicit episode info)
+	  4) series/episode keyword in the description
 	"""
 	subtitle = (entry.get('disp_subtitle') or '').strip()
 	if _SUBTITLE_SERIES_PATTERN.match(subtitle):
@@ -1084,38 +1051,30 @@ def _is_series_entry(entry):
 
 
 # --------------------------------------------------------------------------
-# Fallback keyword guess pre Nezaradené (ct=0 alebo 11)
-# FIX 0.53beta — z Kodi 1.0.4 + 1.0.7 portu:
-#   - Detské: odstránený generický "detsk" pattern (matchol slovo "detský" v
-#     opisoch home renovation shows). Iba explicitné detské markery zostávajú.
-#   - Show: rozšírené o ~30 sk/cz reality/talk/cooking patternov ktoré
-#     padali do _CAT_INE — Zámena manželiek, Top Gear, MasterChef atď.
-#   - Hobby: nový pattern pre home/garden/design programmes
-#     (Nové bývanie, Nová záhrada, Jak se staví sen).
+# Fallback keyword guess for Other (ct=0 or 11)
 # --------------------------------------------------------------------------
 _FALLBACK_KEYWORD_TO_TOP = (
-	# Šport
+	# Sport
 	(_re_dvr.compile(r'\b(futbal|hokej|tenis|golf|formula|f1|oktagon|liga|'
 	                 r'majstrov|olympi|rally|cyklist|atletik|box|wrestlin|'
 	                 r'biatlon|lyzovan|sjazd|mma|ufc|pml)'),
 	 _CAT_SPORT),
-	# Spravodajstvo
+	# News
 	(_re_dvr.compile(r'\b(spravodajstvo|sprav[yi]|udalosti|aktualn|reporter|noviny\s+tv|'
 	                 r'tv\s+noviny|pocasi|uvodnik)'),
 	 _CAT_SPRAVODAJSTVO),
-	# Detské (FIX 0.53beta — odstránený generický 'detsk' ktorý matchol
-	# "detský domov" v krimi reportáži, "detskú izbu" v design show, atď.
-	# Iba explicitné detské markery zostávajú + konkrétne show formáty.)
+	# Children - only explicit children markers + specific show formats
+	# (a generic pattern matched e.g. home renovation shows).
 	(_re_dvr.compile(r'\b(rozpravk|pohadk|pre\s+deti|pro\s+deti|pre\s+najmens|'
 	                 r'kreslen[ay]|animovan[ay]|loutkov[ay]|'
 	                 r'byl\s+jednou\s+jeden|fidlibum|miniatel|trpaslic|'
 	                 r'labkov[aá]\s+patrol)'),
 	 _CAT_DETSKE),
-	# Hudba
+	# Music
 	(_re_dvr.compile(r'\b(koncert|hudba|hudobn|hudebni|spevok|zpevak|spevak|'
 	                 r'piesn|pisni|pop\s|rock\s|metal\s|klasick)'),
 	 _CAT_HUDBA),
-	# Šou (FIX 0.53beta — rozšírené o sk/cz reality/talk/cooking formáty)
+	# Show (sk/cz reality/talk/cooking formats)
 	(_re_dvr.compile(r'\b(magazin|talk\s?show|\bshow\b|soutez|sutaz|'
 	                 r'reality\s?show|farmer|farma|zabavn|estrada|kucharsk|'
 	                 r'zamena\s+manzeliek|nebezpecne\s+vztahy|jak\s+to\s+dopadl|'
@@ -1129,12 +1088,12 @@ _FALLBACK_KEYWORD_TO_TOP = (
 	                 r'exkluziv|zachranari|u\s+tebe\s+nebo\s+u\s+me|'
 	                 r'nedorucena\s+tajemstv)'),
 	 _CAT_SHOW),
-	# Hobby (FIX 0.53beta — nový pattern pre home/garden/design)
+	# Hobby (home/garden/design)
 	(_re_dvr.compile(r'\b(byvani[ae]?|byvanie|zahrad[ay]|zahradka|'
 	                 r'navrhar|dizajn\s+|design\s+interier|'
 	                 r'remeselni|stolarsk|truhlarsk|rybarsk[ay])'),
 	 _CAT_HOBBY),
-	# Dokumenty
+	# Documentaries
 	(_re_dvr.compile(r'\b(dokument|documentary|prirod|history|'
 	                 r'vesmir|national\s+geographic|discovery)'),
 	 _CAT_DOKUMENTY),
@@ -1142,8 +1101,8 @@ _FALLBACK_KEYWORD_TO_TOP = (
 
 
 def _guess_top_category_from_keywords(entry):
-	"""Pre záznamy s ct=0 alebo ct=11 (undefined) skús určiť top-level
-	kategóriu cez keywords v title + subtitle + description + channelname.
+	"""For entries with ct=0 or ct=11 (undefined) try to determine the top-level
+	category via keywords in title + subtitle + description + channelname.
 	"""
 	text = ((entry.get('disp_title') or '') + ' ' +
 	        (entry.get('disp_subtitle') or '') + ' ' +
@@ -1159,45 +1118,39 @@ def _guess_top_category_from_keywords(entry):
 
 
 # --------------------------------------------------------------------------
-# Hlavná klasifikačná funkcia
+# Main classification function
 # --------------------------------------------------------------------------
 def _classify_dvr_entry(entry):
-	"""Vráti (top_cat, sub_cat).
+	"""Returns (top_cat, sub_cat).
 
-	sub_cat môže byť None ak top_cat nemá podžánre. Inak je to jeden
-	z _MV_* / _SP_* / _NW_* / _SH_* / _CH_* / _MU_* / _AR_* / _DC_* / _HB_*
-	identifikátorov.
+	sub_cat can be None when top_cat has no sub-genres. Otherwise it is one
+	of the _MV_* / _SP_* / _NW_* / _SH_* / _CH_* / _MU_* / _AR_* / _DC_* / _HB_*
+	identifiers.
 
-	Priorita signálov pre Filmy/Seriály subcat (od 0.53beta):
-	  1. Title corpus match (~1945 titulov) — vyhráva aj nad channel
-	     subgenre hint-om (Duna na akčnom kanáli ostane sci-fi).
-	  2. Channel sub-genre hint (Nova Krimi → krimi)
+	Signal priority for the Movies/Series subcat:
+	  1. Title corpus match (~1945 titles) - wins even over the channel
+	     subgenre hint (Dune on an action channel stays sci-fi).
+	  2. Channel sub-genre hint (crime channel -> crime)
 	  3. DVB genre byte + keyword scan (_movie_subgenre)
-	  4. IMDb lookup ako posledný fallback (opt-in)
-
-	FIX 0.57.0 (skyjet PR #22 review #14): predtým bol _TITLE_SCIFI_PATTERNS
-	regex zoznam 38 sci-fi/fantasy franchise patternov ako prvý krok pred
-	corpus. Bol redundant — všetkých 38 patternov má match v corpuse.
-	Skyjet's feedback "buď univerzálne alebo vôbec" — corpus 1945 titulov
-	je univerzálnejší + IMDb GraphQL lookup ako 3. layer pokrýva missing.
+	  4. IMDb lookup as the last fallback (opt-in)
 	"""
-	# Najprv urči top kategóriu
+	# Determine the top category first
 	top = _determine_top_cat(entry)
 
 	if top == _CAT_FILM or top == _CAT_SERIAL:
-		# Title corpus beats channel hint (známy titul = silný signál).
-		# Pokrýva sci-fi franchise (Duna, Star Wars, ...) aj iné žánre.
+		# Title corpus beats the channel hint (known title = strong signal).
+		# Covers sci-fi franchises (Dune, Star Wars, ...) and other genres.
 		corpus_sub = _corpus_subgenre_match(entry)
 		if corpus_sub is not None:
 			return top, corpus_sub
 
-		# Channel hint má prednosť pred DVB/keyword scan
+		# The channel hint takes precedence over the DVB/keyword scan
 		sub = _channel_subgenre_hint(entry)
 		if sub is None:
 			sub = _movie_subgenre(entry)
-			# FIX 0.54beta (z Kodi 1.0.9): ak movie_subgenre vrátil
-			# mv_ine, skús IMDb lookup ako posledný fallback. Default
-			# OFF cez settings toggle "online_metadata_lookup".
+			# when movie_subgenre returned mv_ine, try the IMDb lookup as
+			# the last fallback. Default OFF via the settings toggle
+			# "online_metadata_lookup".
 			if sub == _MV_INE:
 				try:
 					from . import imdb_lookup as _imdb
@@ -1208,31 +1161,31 @@ def _classify_dvr_entry(entry):
 					pass
 		return top, sub
 
-	# FIX 0.49d: ostatné kategórie s podžánrami cez registry dispatch
+	# other categories with sub-genres via registry dispatch
 	entry_cfg = _SUBCAT_REGISTRY.get(top)
 	if entry_cfg and entry_cfg[1] is not None:
 		# entry_cfg = (labels, subgenre_fn)
 		sub = entry_cfg[1](entry)
 		return top, sub
 
-	# Kategórie bez podžánrov (napr. _CAT_INE)
+	# Categories without sub-genres (e.g. _CAT_INE)
 	return top, None
 
 
 def _determine_top_cat(entry):
-	"""Helper: vráti top-level kategóriu pre entry.
+	"""Helper: returns the top-level category for an entry.
 
-	Logika (od 0.53beta — z Kodi 1.0.4 portu):
-	- content_type je explicitný DVB-SI Level 1 signál z broadcaster-a —
-	  má prednosť pred channel hint pre ct=2-10 (DVB tag presnejší než
-	  channel name pre Šport/Hudba/News/Show/Arts/Edu/Hobby).
-	- Pre dokumentárne kanály (Discovery, Viasat, NG, …) doc hint vyhráva
-	  aj nad ct=0/1/2/9 lebo broadcasters routinely mistagujú obsah ako
-	  Movie/Drama alebo News na týchto kanáloch.
-	- Pre ct=1 (Movie/Drama) a ct=0/5/11: channel hint a series detection
-	  majú zmysel — children's animated series channel by mal override-nuť
+	Logic:
+	- content_type is an explicit DVB-SI Level 1 signal from the broadcaster -
+	  takes precedence over the channel hint for ct=2-10 (the DVB tag is more accurate than
+	  the channel name for Sport/Music/News/Show/Arts/Edu/Hobby).
+	- For documentary channels the doc hint wins
+	  even over ct=0/1/2/9, because broadcasters routinely mistag content as
+	  Movie/Drama or News on these channels.
+	- For ct=1 (Movie/Drama) and ct=0/5/11: the channel hint and series detection
+	  make sense - a children's animated series channel should override the
 	  generic Movie tag.
-	- Vrátí tuple (top_cat, reason_str) ak je diagnostika ON, inak iba top_cat.
+	- Returns a tuple (top_cat, reason_str) when diagnostics are ON, otherwise only top_cat.
 	"""
 	try:
 		ct = int(entry.get('content_type') or 0)
@@ -1241,49 +1194,49 @@ def _determine_top_cat(entry):
 
 	channel_top = _channel_top_hint(entry)
 
-	# 1) Dokumentárne kanály overrideujú aj ct=0/1/2/9 — broadcasters mistagujú
-	#    obsah ako Movie/Drama (ct=1) alebo News (ct=2). Pre ct=3-10 doc hint
-	#    NEvyhráva (Šport/Hudba/Šou explicitne tagované je spec. program).
+	# 1) Documentary channels override even ct=0/1/2/9 - broadcasters mistag
+	#    content as Movie/Drama (ct=1) or News (ct=2). For ct=3-10 the doc hint
+	#    does NOT win (explicitly tagged Sport/Music/Show is a specific program).
 	if channel_top == _CAT_DOKUMENTY and ct in (0, 1, 2, 9):
 		return _CAT_DOKUMENTY
 
-	# 2) Explicit DVB-SI Level 1 (ct=2-10) — broadcaster vie čo nahral, dôveruj.
+	# 2) Explicit DVB-SI Level 1 (ct=2-10) - the broadcaster knows what was recorded, trust it.
 	if ct in (2, 3, 4, 6, 7, 8, 9, 10):
 		return _CT_TO_CAT_BASE[ct]
 
-	# 3) Channel hint pre kategórie kde channel name je presný signál
-	#    (detský/športový/hudobný/spravodajský kanál).
+	# 3) Channel hint for categories where the channel name is an accurate signal
+	#    (children/sport/music/news channel).
 	if channel_top in (_CAT_DETSKE, _CAT_SPORT, _CAT_HUDBA, _CAT_SPRAVODAJSTVO):
 		return channel_top
 
-	# 4) Series detection pred ct=1/5/0 — seriál môže mať ct=1 (Movie/Drama).
+	# 4) Series detection before ct=1/5/0 - a series can have ct=1 (Movie/Drama).
 	if _is_series_entry(entry):
 		return _CAT_SERIAL
 
-	# 5) ct=1 Movie/Drama → film
+	# 5) ct=1 Movie/Drama -> movie
 	if ct == 1:
 		return _CAT_FILM
 
-	# 6) ct=5 Children → detské
+	# 6) ct=5 Children -> children
 	if ct == 5:
 		return _CAT_DETSKE
 
-	# 7) Keyword fallback pre ct=0/11 (undefined)
+	# 7) Keyword fallback for ct=0/11 (undefined)
 	guessed = _guess_top_category_from_keywords(entry)
 
-	# 7b) Corpus-based top promotion (FIX 0.53beta — z Kodi 1.0.7).
-	# Ak by entry skončila v _CAT_INE, ale titul je v title corpuse,
-	# povýši sa na _CAT_FILM (corpus pozná film/seriál sub-genre).
+	# 7b) Corpus-based top promotion.
+	# When the entry would end up in _CAT_INE but the title is in the corpus,
+	# it's promoted to _CAT_FILM (the corpus knows the movie/series sub-genre).
 	if guessed == _CAT_INE:
 		if _corpus_subgenre_match(entry) is not None:
 			return _CAT_FILM
 
-		# 7c) FIX 0.54beta (z Kodi 1.0.9): IMDb GraphQL lookup ako
-		# posledný safety net pred _CAT_INE. Default OFF cez settings
-		# toggle "online_metadata_lookup". Ak je zapnutý a IMDb vráti
+		# 7c) IMDb GraphQL lookup as the
+		# last safety net before _CAT_INE. Default OFF via the settings
+		# toggle "online_metadata_lookup". When enabled and IMDb returns a
 		# top override (Reality-TV/Documentary/News/Sport/Music/
-		# Talk-Show/Game-Show), použij. Inak ak vráti film sub-žáner,
-		# povýš top na CAT_FILM. Inak → ine.
+		# Talk-Show/Game-Show), use it. Otherwise when it returns a movie sub-genre,
+		# promote the top to CAT_FILM. Otherwise -> other.
 		try:
 			from . import imdb_lookup as _imdb
 			imdb_top, imdb_sub = _imdb.lookup(entry)
@@ -1299,7 +1252,7 @@ def _determine_top_cat(entry):
 
 # Map IMDb-derived top names to our _CAT_* constants. Kept here (not in
 # imdb_lookup.py) to avoid a circular import between the two modules.
-# Order matches Kodi 1.0.9: Shows / Documentaries / News / Sports / Music.
+# Order: Shows / Documentaries / News / Sports / Music.
 _IMDB_TOP_TO_CAT = {
 	'show':           _CAT_SHOW,
 	'dokumenty':      _CAT_DOKUMENTY,
@@ -1311,12 +1264,11 @@ _IMDB_TOP_TO_CAT = {
 
 
 def _dedup_dvr_entries(entries):
-	"""Vráti deduplikované entries — najnovší z každej (title, subtitle) skupiny.
+	"""Returns deduplicated entries - the newest of each (title, subtitle) group.
 
-	TVH 7x24 autorec môže nahrať tú istú epizódu viackrát počas dňa
-	(napr. Pension pro svobodné pány 3× za pár hodín). Pre menu chceme
-	ukázať len jeden záznam. Kľúč: (disp_title, disp_subtitle[:80]).
-	Z duplikátov ostane ten s najvyšším _ts (najnovšie nahranie).
+	TVH 7x24 autorec can record the same episode several times a day.
+	The menu should show only one entry. Key: (disp_title, disp_subtitle[:80]).
+	Of the duplicates the one with the highest _ts (newest recording) stays.
 	"""
 	by_key = {}
 	for e in entries:
@@ -1331,7 +1283,7 @@ def _dedup_dvr_entries(entries):
 	return list(by_key.values())
 
 
-# Cache pre klasifikáciu (60s TTL — rovnaké ako DVR cache)
+# Classification cache (60s TTL - same as the DVR cache)
 _DVR_CLASSIFY_CACHE = {'ts': 0, 'data': None}
 _DVR_CLASSIFY_TTL_SEC = 60
 
@@ -1342,26 +1294,22 @@ def _invalidate_classify_cache():
 
 
 def _get_classified_dvr(entries):
-	"""Vráti tuple s klasifikovanými dátami pre menu rendering.
+	"""Returns a tuple with classified data for the menu rendering.
 
 	Args:
-	    entries: list DVR entries (provider.py si ich získa cez vlastnú cache
-	             vrstvu _get_dvr_finished_cached(tvh) a passuje sem).
+	    entries: list of DVR entries (provider.py gets them via its own cache
+	             layer _get_dvr_finished_cached(tvh) and passes them here).
 
 	Returns:
-	    entries_by_top: {top_cat: [entry, ...]}  flat lists pre non-Filmy/Seriály
-	    entries_by_subcat: {(top_cat, sub_cat): [entry, ...]}  pre Filmy detail
-	    counts: {top_cat: int}  pre rozhodovanie či pridať položku do root
-	    series_by_canonical: {canonical_title: [entry, ...]}  pre Seriály detail
+	    entries_by_top: {top_cat: [entry, ...]}  flat lists for non-Movies/Series
+	    entries_by_subcat: {(top_cat, sub_cat): [entry, ...]}  for the Movies detail
+	    counts: {top_cat: int}  for deciding whether to add an item to the root
+	    series_by_canonical: {canonical_title: [entry, ...]}  for the Series detail
 	    series_subcat_titles: {(top_cat, sub_cat): set(canonical_title)}
-	                          pre filtrovanie zoznamu sérií v sub-žánre
+	                          for filtering the series list in a sub-genre
 
-	Sort: všetky listy newest-first (key=_ts, reverse=True).
-	Cache: 60s (klasifikácia ako taká — entries cache rieši provider.py).
-
-	FIX 0.57.0 (skyjet PR #22 review #4): signature zmenená z (tvh) na
-	(entries) — clean separation, classifier nepotrebuje vedieť aký
-	cache layer používa provider pre raw DVR entries.
+	Sort: all lists newest-first (key=_ts, reverse=True).
+	Cache: 60s (the classification itself - the entries cache is handled by provider.py).
 	"""
 	now = int(time.time())
 	cached = _DVR_CLASSIFY_CACHE
@@ -1406,6 +1354,3 @@ def _get_classified_dvr(entries):
 	cached['ts'] = now
 	cached['data'] = data
 	return data
-# ============================================================================
-# end FIX 0.49 classification helpers
-# ============================================================================

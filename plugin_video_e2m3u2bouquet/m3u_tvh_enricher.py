@@ -277,11 +277,10 @@ def derive_tvh_xmltv_url(tvh_client, channels=None):
 
 	Path: <base>/xmltv/channels   (TVH 4.2+ standard)
 
-	FIX 1.0.0: ak sú dané `channels` (parsed M3U), URL sa odvodí LEN keď
-	playlist naozaj vyzerá ako TVH (looks_like_tvh_playlist) — is_tvh_url
-	matchuje akúkoľvek URL s /playlist/ /stream/ /api/, takže sa predtým
-	XMLTV URL odvodzovala aj pre cudzie IPTV playlisty (zbytočný 404
-	fetch na cudzom serveri).
+	When `channels` (parsed M3U) are given, the URL is derived ONLY when the
+	playlist really looks like TVH (looks_like_tvh_playlist) - is_tvh_url matches
+	any URL with /playlist/ /stream/ /api/, so the XMLTV URL used to be derived
+	for foreign IPTV playlists too (a needless 404 fetch on a foreign server).
 	"""
 	if channels is not None and not looks_like_tvh_playlist(channels):
 		return ''

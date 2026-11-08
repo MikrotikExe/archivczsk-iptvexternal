@@ -2,14 +2,14 @@
 <settings>
 
 	<!--
-	Root settings (bez <category> wrapper-a) → parser ich auto-zoskupí do
-	'general' category. Framework potom priloží svoje auto-injected settings
-	(auto_addon_order + auto_used_player) do tej istej category cez index
-	match (cat_order=0 == i=0). Result: jedna "Všeobecné" stránka.
+	Root settings (without a <category> wrapper) -> the parser groups them into the
+	'general' category automatically. The framework then adds its auto-injected
+	settings (auto_addon_order + auto_used_player) to the same category by index
+	match (cat_order=0 == i=0). Result: one "General" page.
 
-	NEPRIDÁVAJ <category label="General"> wrapper — vznikla by 2× kategória
-	(parser-auto 'general' + môj explicit 'General') a auto-injected settings
-	by išli do parser-auto category, moje URLs do explicit category.
+	DON'T add a <category label="General"> wrapper - there would be 2 categories
+	(parser-auto 'general' + explicit 'General') and the auto-injected settings
+	would go to the parser-auto category, the URLs to the explicit one.
 	-->
 
 	<setting label="M3U playlist URL"

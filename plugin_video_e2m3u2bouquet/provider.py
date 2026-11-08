@@ -1,8 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-E2M3U2Bouquet content provider — main UI orchestrator pre M3U → Enigma2 bouquet workflow.
-
-Extract z plugin.video.tvheadend 0.57.0 (skyjet PR #22 review #10/#11).
+E2M3U2Bouquet content provider - main UI orchestrator of the M3U -> Enigma2 bouquet workflow.
 """
 
 from __future__ import absolute_import, unicode_literals, print_function
@@ -28,9 +26,9 @@ except ImportError:
 	from urlparse import urlparse
 
 
-# Plugin player_name enum (0-3) → Enigma2 service_type.
-# Plugin nastavenie je v antik-style enum (`player_name`); m3u_manager.py
-# vnútorne pracuje so service_type string-om, takže provider robí konverziu.
+# Plugin player_name enum (0-3) -> Enigma2 service_type.
+# The plugin setting is an antik-style enum (`player_name`); m3u_manager.py works
+# with a service_type string internally, so the provider converts it.
 _PLAYER_NAME_TO_SERVICE_TYPE = {
 	'0': '4097',  # Default (servicemp3 / default Enigma2 player)
 	'1': '5001',  # gstplayer
@@ -38,7 +36,7 @@ _PLAYER_NAME_TO_SERVICE_TYPE = {
 	'3': '1',     # DVB (OE >= 2.5)
 }
 
-# Settings, pri zmene ktorých sa bouquet regeneruje (viď
+# Settings whose change regenerates the bouquet (see
 # _maybe_init_m3u_manager / _on_bouquet_settings_changed)
 _BOUQUET_SETTINGS = (
 	'm3u_url',
@@ -57,7 +55,7 @@ _BOUQUET_SETTINGS = (
 
 
 def _bouquet_files():
-	"""(tv_path, radio_path) generovaného userbouquetu."""
+	"""(tv_path, radio_path) of the generated userbouquet."""
 	return (
 		os.path.join(DEFAULT_BOUQUET_DIR,
 		             'userbouquet.{}.tv'.format(M3U_BOUQUET_PREFIX)),
@@ -67,13 +65,13 @@ def _bouquet_files():
 
 
 def _count_bouquet_channels(path):
-	"""FIX 1.0.0 (L): počet REÁLNYCH kanálov v bouquet súbore — preskočí
-	kategoriálne markery (1:64:...). Predtým sa počítali všetky #SERVICE
-	riadky, takže "Bouquet file: N channels" zahŕňalo aj markery."""
+	"""Number of REAL channels in the bouquet file - skips the category markers
+	(1:64:...). Previously all #SERVICE lines were counted, so "Bouquet file:
+	N channels" included the markers too."""
 	count = 0
 	try:
-		# io.open + errors='replace': na Py2 by open() vrátil bajty a
-		# diakritika v názvoch by mohla padnúť pri porovnaní
+		# io.open + errors='replace': on Py2 open() would return bytes and
+		# non-ASCII names could fail on comparison
 		with io.open(path, 'r', encoding='utf-8', errors='replace') as f:
 			for line in f:
 				if not line.startswith('#SERVICE '):
@@ -88,9 +86,9 @@ def _count_bouquet_channels(path):
 
 
 def _shorten_url(u, n=40):
-	"""FIX 1.0.0 (K): skrátená URL pre status riadok — host + začiatok
-	cesty, tajné query hodnoty maskované. Predtým sa zobrazoval aj koniec
-	URL (posledných 12 znakov), t.j. koniec auth tokenu."""
+	"""Shortened URL for the status line - host + the beginning of the path,
+	secret query values masked. Previously the end of the URL (the last 12
+	characters), i.e. the end of the auth token, was shown too."""
 	if not u:
 		return '(not set)'
 	masked = mask_url(u)
@@ -110,7 +108,7 @@ def _shorten_url(u, n=40):
 
 
 class E2M3U2BouquetContentProvider(CommonContentProvider):
-	"""Hlavný content provider pre M3U → Enigma2 bouquet."""
+	"""Main content provider for M3U -> Enigma2 bouquet."""
 
 	name = 'e2m3u2bouquet'
 
@@ -119,39 +117,37 @@ class E2M3U2BouquetContentProvider(CommonContentProvider):
 		self._m3u_manager = None
 		self._m3u_lock = threading.Lock()
 
-		# FIX 1.0.0 (I): `login_optional_settings_names` ZÁMERNE nenastavujem.
-		# Framework (engine/addon.py Settings.__call_change_notifier) drží
-		# odložené notifikácie počas otvoreného settings dialógu v dict-e
-		# kľúčovanom NÁZVOM settingu: `delayed_notifiers[name] = (cbk, value)`.
-		# Keď je ten istý setting registrovaný v dvoch mechanizmoch
-		# (login_optional_settings_names → login_data_changed a
-		# add_setting_change_notifier → _on_bouquet_settings_changed), druhý
-		# zápis prvý PREPÍŠE a po zatvorení dialógu sa zavolá len jeden
-		# callback — preto sa `_on_bouquet_settings_changed` pri vypnutí
-		# `enable_userbouquet` "proste nezavolal" (0.1.2 to riešilo poll-om
-		# v login()). Všetky bouquet settings sú teraz LEN v addon notifieri
-		# (_BOUQUET_SETTINGS), ktorý framework volá priamo (synchrónne,
-		# bez `login_refresh_running` guardu). Aby bol notifier registrovaný
-		# aj keď je M3U URL pri prvom login-e prázdna, manager sa
-		# inicializuje v login() ešte pred kontrolou URL.
+		# `login_optional_settings_names` is DELIBERATELY not set. The framework
+		# (engine/addon.py Settings.__call_change_notifier) keeps the notifications
+		# delayed during an open settings dialog in a dict keyed by the setting NAME:
+		# `delayed_notifiers[name] = (cbk, value)`. When the same setting is registered
+		# in two mechanisms (login_optional_settings_names -> login_data_changed and
+		# add_setting_change_notifier -> _on_bouquet_settings_changed), the second write
+		# OVERWRITES the first and only one callback is called after the dialog closes -
+		# that is why `_on_bouquet_settings_changed` "simply wasn't called" when
+		# `enable_userbouquet` was switched off. All bouquet settings are now ONLY in
+		# the addon notifier (_BOUQUET_SETTINGS), which the framework calls directly
+		# (synchronously, without the `login_refresh_running` guard). So that the
+		# notifier is registered even when the M3U URL is empty on the first login,
+		# the manager is initialised in login() before the URL check.
 
 	def login(self, silent):
-		"""Disneyplus-style login: kontrola required setting + show_info.
+		"""Disneyplus-style login: required setting check + show_info.
 
-		Plus pri každom login init manager + auto-refresh ak je
-		enable_userbouquet ON. Framework volá login() pri každom otvorení
-		pluginu — pri prvom otvorení s vyplnenou URL sa bouquet vygeneruje
-		automaticky.
+		On every login the manager is initialised and an auto-refresh runs when
+		enable_userbouquet is ON. The framework calls login() on every opening of the
+		plugin - on the first opening with a filled URL the bouquet is generated
+		automatically.
 
-		FIX 0.1.2 (audit, Juraj): Pridaný poll-based cleanup check: ak je
-		setting OFF a generated súbory ešte sú na disku, spustí sa cleanup.
+		Poll-based cleanup check: when the setting is OFF and the generated files are
+		still on disk, a cleanup runs.
 
-		FIX 1.0.0 (J): boot cooldown — refresh sa spustí len ak je stamp
-		starší ako m3u_refresh_interval (alebo chýba); predtým každý štart
-		boxu stiahol playlist + picony nanovo. Po zapnutí exportu sa
-		znova naplánuje periodický refresh (cleanup() ho ruší).
+		Boot cooldown - the refresh runs only when the stamp is older than
+		m3u_refresh_interval (or missing); previously every box start downloaded the
+		playlist + picons again. After the export is enabled again the periodic
+		refresh is scheduled again (cleanup() cancels it).
 		"""
-		# Manager + notifiery init VŽDY (aj pri prázdnej URL — viď __init__)
+		# manager + notifiers init ALWAYS (even with an empty URL - see __init__)
 		mgr = self._maybe_init_m3u_manager()
 
 		# Disneyplus-style: required settings check + info dialog
@@ -167,17 +163,17 @@ class E2M3U2BouquetContentProvider(CommonContentProvider):
 
 		try:
 			if mgr.is_enabled() and mgr.can_run():
-				# Setting ON path: refresh len ak je na čase (boot cooldown)
+				# setting ON path: refresh only when due (boot cooldown)
 				if mgr.refresh_due():
 					mgr.refresh_async()
 				else:
 					self.log_info('[m3u] login: last refresh is recent — '
 					              'skipping boot refresh')
-				# scheduler mohol byť zrušený predošlým cleanup() — re-arm
+				# the scheduler may have been cancelled by a previous cleanup() - re-arm
 				self._schedule_timers(mgr)
 			else:
-				# Setting OFF path (poll-based detekcia toggle off):
-				# ak sú generated súbory ešte na disku, vyčisti.
+				# setting OFF path (poll-based detection of the toggle off):
+				# when the generated files are still on disk, clean up.
 				self._cleanup_if_files_present(mgr, 'login')
 		except Exception as e:
 			try:
@@ -187,9 +183,9 @@ class E2M3U2BouquetContentProvider(CommonContentProvider):
 		return True
 
 	def root(self):
-		"""Root menu: 'Nastavenia' folder so statusom + manuálnymi akciami
-		(TVH-style sub-menu). Prázdna M3U URL sem nedôjde — login() vtedy
-		vráti False a framework root() nevolá."""
+		"""Root menu: a 'Settings' folder with the status + manual actions
+		(TVH-style sub-menu). An empty M3U URL doesn't get here - login() returns
+		False then and the framework doesn't call root()."""
 		self.add_dir(self._('Settings'),
 		             cmd=self.settings_menu,
 		             info_labels={'title': self._('Settings')})
@@ -201,41 +197,41 @@ class E2M3U2BouquetContentProvider(CommonContentProvider):
 		return s in ('1', 'true', 'yes', 'on')
 
 	# ------------------------------------------------------------------
-	# Settings sub-menu (status + manuálne actions, TVH-style)
+	# Settings sub-menu (status + manual actions, TVH-style)
 	# ------------------------------------------------------------------
 
 	def settings_menu(self):
-		"""Nastavenia sub-menu — status info + manuálne actions + diagnostika.
+		"""Settings sub-menu - status info + manual actions + diagnostics.
 
-		Štruktúra (TVH style):
-		  - Status lines (URL, posledný refresh, EPG age, ...)
-		  - Separator
-		  - Manuálne actions (Refresh, Inject EPG, Cleanup, ...)
-		  - Diagnostika separator
-		  - Show paths
+		Structure (TVH style):
+		    - status lines (URL, last refresh, EPG age, ...)
+		    - separator
+		    - manual actions (Refresh, Inject EPG, Cleanup, ...)
+		    - diagnostics separator
+		    - show paths
 		"""
 		m3u_url = (self.get_setting('m3u_url') or '').strip()
 		enable_userbouquet = self._to_bool(self.get_setting('enable_userbouquet'))
 
-		# --- Status sekcia (vždy) ---
+		# --- status section (always) ---
 		for line in self._build_status_lines():
 			self.add_dir(line, cmd=self.settings_menu,
 			             info_labels={'title': line})
 
-		# --- Action sekcia (len ak M3U URL je vyplnená) ---
+		# --- action section (only when the M3U URL is filled) ---
 		if m3u_url:
 			self.add_dir('─' * 32, cmd=self.settings_menu,
 			             info_labels={'title': self._('M3U Actions')})
 
 			if enable_userbouquet:
-				# FIX 0.2.1 (audit, Juraj): zjednotené s Tvheadend — všetky
-				# ťažké operácie bežia na pozadí, takže UI/menu nezamrzne.
+				# unified with Tvheadend - all heavy operations run in the background,
+				# so the UI/menu doesn't freeze.
 				self.add_dir(self._('Refresh M3U playlist + EPG now'),
 				             cmd=self.action_m3u_refresh_async)
 				self.add_dir(self._('Inject EPG only (no playlist refresh)'),
 				             cmd=self.action_m3u_inject_epg)
 				if self._to_bool(self.get_setting('m3u_picons_from_logo')):
-					# FIX 1.0.0 (B): plný reset piconov (zmazať + nanovo)
+					# full picon reset (delete + download again)
 					self.add_dir(self._('Force re-download all M3U picons (delete + fresh)'),
 					             cmd=self.action_m3u_picon_refresh)
 			else:
@@ -243,13 +239,13 @@ class E2M3U2BouquetContentProvider(CommonContentProvider):
 				             cmd=self.settings_menu,
 				             info_labels={'title': self._('Disabled')})
 
-			# Cleanup (ak existuje bouquet — TV alebo Radio)
+			# cleanup (when a bouquet exists - TV or Radio)
 			ub_tv, ub_radio = _bouquet_files()
 			if os.path.isfile(ub_tv) or os.path.isfile(ub_radio):
 				self.add_dir(self._('✗ Remove M3U bouquet'),
 				             cmd=self.action_m3u_cleanup)
 
-		# --- Diagnostika (vždy) ---
+		# --- diagnostics (always) ---
 		self.add_dir('─' * 32, cmd=self.settings_menu,
 		             info_labels={'title': self._('Diagnostics')})
 
@@ -258,7 +254,7 @@ class E2M3U2BouquetContentProvider(CommonContentProvider):
 		             info_labels={'title': self._('Paths')})
 
 	def _build_status_lines(self):
-		"""Status info pre Settings sub-menu (M3U side)."""
+		"""Status info for the Settings sub-menu (M3U side)."""
 		lines = []
 		m3u_url = (self.get_setting('m3u_url') or '').strip()
 		epg_url = (self.get_setting('m3u_epg_url') or '').strip()
@@ -279,7 +275,7 @@ class E2M3U2BouquetContentProvider(CommonContentProvider):
 				lines.append('◆ %s: %s' % (
 					self._('Userbouquet export'), self._('disabled')))
 
-		# Last refresh timestamp (z data_path/m3u_last_refresh.stamp)
+		# last refresh timestamp (from data_path/m3u_last_refresh.stamp)
 		try:
 			stamp = data_path('m3u_last_refresh.stamp')
 			if os.path.isfile(stamp):
@@ -292,14 +288,14 @@ class E2M3U2BouquetContentProvider(CommonContentProvider):
 		except Exception:
 			pass
 
-		# Last EPG inject timestamp (z m3u_epg_inject.stamp)
-		# FIX 1.0.0 (G): "(every X)" je teraz pravdivé — interval naozaj
-		# plánuje inject_epg_only (schedule_epg_inject), nielen gate.
+		# last EPG inject timestamp (from m3u_epg_inject.stamp)
+		# "(every X)" is true - the interval really schedules inject_epg_only
+		# (schedule_epg_inject), it isn't only a gate.
 		try:
 			stamp = data_path('m3u_epg_inject.stamp')
 			if os.path.isfile(stamp):
 				age = time.time() - os.path.getmtime(stamp)
-				# Plus aj inject interval
+				# plus the inject interval
 				interval_s = int(self.get_setting('m3u_epg_inject_interval') or 0)
 				if interval_s > 0:
 					if interval_s >= 86400:
@@ -355,7 +351,7 @@ class E2M3U2BouquetContentProvider(CommonContentProvider):
 			return '?'
 
 	def action_show_paths(self):
-		"""Zobrazí paths a vygenerované súbory."""
+		"""Shows the paths and the generated files."""
 		ub_tv, ub_radio = _bouquet_files()
 		paths = [
 			(ub_tv, self._('M3U bouquet (TV)')),
@@ -381,14 +377,14 @@ class E2M3U2BouquetContentProvider(CommonContentProvider):
 	# ------------------------------------------------------------------
 
 	def _schedule_timers(self, mgr):
-		"""Naplánuje periodický bouquet refresh (eTimer) + EPG inject
-		(bgservice, ak je; inak eTimer/threading). Oba schedule_* sú
-		idempotentné — ak už bežia, nič sa nedeje."""
+		"""Schedules the periodic bouquet refresh (eTimer) + EPG inject (bgservice
+		when available, otherwise eTimer/threading). Both schedule_* are idempotent -
+		when they already run, nothing happens."""
 		bgservice = getattr(self, 'bgservice', None)
 		try:
 			from enigma import eTimer
 		except ImportError:
-			# Mimo Enigma2 prostredia (test) — fallback na threading
+			# outside the Enigma2 environment (test) - fallback to threading
 			eTimer = None
 		try:
 			mgr.schedule(etimer_class=eTimer)
@@ -406,18 +402,18 @@ class E2M3U2BouquetContentProvider(CommonContentProvider):
 				pass
 
 	def _cleanup_if_files_present(self, mgr, where):
-		"""Setting OFF path: ak sú generated súbory ešte na disku, vyčisti
-		(idempotentné) a reloadni Enigma2 bouquet cache.
+		"""Setting OFF path: when the generated files are still on disk, clean up
+		(idempotent) and reload the Enigma2 bouquet cache.
 
-		FIX 1.0.0 (review): beží v daemon vlákne — volá sa zo settings
-		notifiera v GUI vlákne a cleanup môže chvíľu trvať (mazanie
-		piconov, reload bouquetov); GUI nesmie zamrznúť."""
+		Runs in a daemon thread - it is called from the settings notifier in the GUI
+		thread and the cleanup may take a while (deleting picons, reloading bouquets);
+		the GUI must not freeze."""
 		ub_tv, ub_radio = _bouquet_files()
 		if not (os.path.isfile(ub_tv) or os.path.isfile(ub_radio)):
 			return
 		self.log_info('[m3u] %s: enable_userbouquet=OFF detected '
 		              '+ generated files present — auto-cleanup' % where)
-		# timery zrušiť tu (volajúce vlákno), nie z pracovného vlákna
+		# cancel the timers here (calling thread), not from the worker thread
 		if not mgr.can_run():
 			mgr.cancel_all()
 
@@ -429,8 +425,8 @@ class E2M3U2BouquetContentProvider(CommonContentProvider):
 					self.log_error('[m3u] %s: cleanup failed: %s' % (where, e))
 				except Exception:
 					pass
-			# Reload Enigma2 bouquet cache aby zmeny boli viditeľné
-			# v UI ihneď bez reštartu
+			# reload the Enigma2 bouquet cache so the changes are visible
+			# in the UI right away without a restart
 			try:
 				from enigma import eDVBDB
 				eDVBDB.getInstance().reloadBouquets()
@@ -446,7 +442,7 @@ class E2M3U2BouquetContentProvider(CommonContentProvider):
 		return t
 
 	def _maybe_init_m3u_manager(self):
-		"""Lazy init M3URefreshManager. Vráti instance alebo None."""
+		"""Lazy init of M3URefreshManager. Returns the instance or None."""
 		if self._m3u_manager is not None:
 			return self._m3u_manager
 		with self._m3u_lock:
@@ -455,16 +451,15 @@ class E2M3U2BouquetContentProvider(CommonContentProvider):
 			try:
 				def _settings_get(key, default=None):
 					try:
-						# Mapovanie: m3u_manager očakáva 'm3u_service_type'
-						# v string formáte ('1'/'4097'/'5001'/'5002'),
-						# plugin setting je v antik-style 'player_name'
-						# enum (0-3).
+						# mapping: m3u_manager expects 'm3u_service_type' as a string
+						# ('1'/'4097'/'5001'/'5002'), the plugin setting is the antik-style
+						# 'player_name' enum (0-3).
 						if key == 'm3u_service_type':
 							pn = self.get_setting('player_name') or '0'
 							return _PLAYER_NAME_TO_SERVICE_TYPE.get(str(pn), '4097')
-						# m3u_manager.is_enabled() volá 'enable_m3u_source'
-						# (legacy key z plug TVH 0.56beta). V e2m3u2bouquet
-						# 0.1.0 je antik-style key 'enable_userbouquet'.
+						# m3u_manager.is_enabled() reads 'enable_m3u_source' (legacy key from
+						# the TVH plugin); in e2m3u2bouquet the antik-style key is
+						# 'enable_userbouquet'.
 						if key == 'enable_m3u_source':
 							key = 'enable_userbouquet'
 						v = self.get_setting(key)
@@ -490,9 +485,9 @@ class E2M3U2BouquetContentProvider(CommonContentProvider):
 					translate=self._,
 				)
 
-				# FIX 1.0.0 (J): odložený retry po zlyhaní fetchu cez
-				# framework bgservice (eTimer v hlavnom vlákne, task v BG
-				# worker-i); bez bgservice si manager pomôže threading.Timer
+				# delayed retry after a failed fetch via the framework bgservice (eTimer
+				# in the main thread, task in the BG worker); without bgservice the
+				# manager helps itself with threading.Timer
 				bgservice = getattr(self, 'bgservice', None)
 				if bgservice is not None and hasattr(bgservice, 'run_delayed'):
 					def _run_delayed(delay, fn):
@@ -501,25 +496,25 @@ class E2M3U2BouquetContentProvider(CommonContentProvider):
 
 				self._m3u_manager = mgr
 
-				# Auto-rebuild bouquet keď user zmení niektoré z týchto
-				# settings (rovnaký pattern ako framework BouquetXmlEpgGenerator
-				# v tools_archivczsk/generator/bouquet_xmlepg.py:158).
+				# auto-rebuild of the bouquet when the user changes one of these settings
+				# (the same pattern as the framework BouquetXmlEpgGenerator in
+				# tools_archivczsk/generator/bouquet_xmlepg.py).
 				#
-				# Plus dôležite: 'player_name' tu zaisťuje že keď user zmení
-				# prehrávač (Default/gstplayer/exteplayer3/DMM/DVB), bouquet sa
-				# regeneruje so správnym service_type.
-				# FIX 1.0.0 (I): m3u_url/m3u_epg_url/enable_userbouquet sú
-				# LEN tu (viď __init__ prečo nie v login_optional_settings_names).
+				# 'player_name' here makes sure that when the user changes the player
+				# (Default/gstplayer/exteplayer3/DMM/DVB), the bouquet is regenerated with
+				# the right service_type.
+				# m3u_url/m3u_epg_url/enable_userbouquet are ONLY here (see __init__ for why
+				# not in login_optional_settings_names).
 				try:
 					self.add_setting_change_notifier(
 						_BOUQUET_SETTINGS, self._on_bouquet_settings_changed)
 				except Exception:
-					# Framework nemusí mať add_setting_change_notifier
-					# (staršie verzie) — auto-rebuild bude zlyhať silent
+					# the framework may not have add_setting_change_notifier (older versions) -
+					# the auto-rebuild then fails silently
 					pass
 
-				# FIX 0.1.1: spustenie periodického refresh scheduler-a podľa
-				# m3u_refresh_interval setting. FIX 1.0.0 (G): + EPG inject.
+				# start of the periodic refresh scheduler by the m3u_refresh_interval
+				# setting + the EPG inject.
 				self._schedule_timers(mgr)
 
 				return self._m3u_manager
@@ -531,19 +526,18 @@ class E2M3U2BouquetContentProvider(CommonContentProvider):
 				return None
 
 	def _on_bouquet_settings_changed(self, *args, **kwargs):
-		"""Callback keď user zmení nejaký bouquet-related setting v UI.
+		"""Callback when the user changes a bouquet related setting in the UI.
 
-		Spustí background refresh aby sa bouquet regeneroval s novými
-		hodnotami (napr. nový player_name → nový service_type).
+		Starts a background refresh so the bouquet is regenerated with the new
+		values (e.g. a new player_name -> new service_type).
 
-		FIX 0.1.2 (audit, Juraj): detekcia vypnutia `enable_userbouquet` —
-		ak je setting OFF a generated súbory ešte existujú, spustí sa
-		`mgr.cleanup()` ktorý ich zmaže + odstráni referencie z master
-		bouquet súborov.
+		Detection of `enable_userbouquet` being switched off - when the setting is
+		OFF and the generated files still exist, `mgr.cleanup()` runs, deletes them
+		and removes the references from the master bouquet files.
 
-		FIX 1.0.0: pri zmene M3U URL sa nanovo odvodí TVH token client;
-		po cleanup-e (ktorý ruší timery) sa pri opätovnom zapnutí timery
-		znova naplánujú.
+		On a change of the M3U URL the TVH token client is derived again; after a
+		cleanup (which cancels the timers) they are scheduled again when the export
+		is enabled again.
 		"""
 		try:
 			self.log_info('[m3u] bouquet settings changed (%s) — triggering refresh'
@@ -558,11 +552,11 @@ class E2M3U2BouquetContentProvider(CommonContentProvider):
 			if args and args[0] == 'm3u_url':
 				mgr.set_tvh_client(self._maybe_build_tvh_client())
 			if mgr.is_enabled() and mgr.can_run():
-				# Setting ON path: refresh bouquet s novými hodnotami
+				# setting ON path: refresh the bouquet with the new values
 				mgr.refresh_async()
 			else:
-				# Setting OFF path (enable_userbouquet toggle-d off):
-				# vyčisti orphaned bouquet súbory ak ešte sú na disku.
+				# setting OFF path (enable_userbouquet toggled off):
+				# clean up the orphaned bouquet files if they are still on disk.
 				self._cleanup_if_files_present(mgr, 'settings-change')
 		except Exception as e:
 			try:
@@ -570,9 +564,9 @@ class E2M3U2BouquetContentProvider(CommonContentProvider):
 			except Exception:
 				pass
 
-		# FIX 0.1.1: re-schedule periodické timery ak user zmenil interval.
-		# schedule_*() interne skontroluje či už beží — pre apply nového
-		# intervalu treba najprv cancel a potom schedule znova.
+		# re-schedule the periodic timers when the user changed the interval.
+		# schedule_*() checks internally whether it already runs - to apply the
+		# new interval, cancel first and then schedule again.
 		try:
 			mgr.cancel_all()
 			if mgr.can_run():
@@ -584,24 +578,24 @@ class E2M3U2BouquetContentProvider(CommonContentProvider):
 				pass
 
 	def _maybe_build_tvh_client(self):
-		"""Vráti TVH token client ak M3U URL je TVH URL formátu
-		`http://host:port/playlist/auth/?auth=<token>`. Inak None.
+		"""Returns the TVH token client when the M3U URL has the TVH URL format
+		`http://host:port/playlist/auth/?auth=<token>`. Otherwise None.
 
-		Pre TVH-hostované M3U playlisty extrahuje auth token zo samotného
-		URL a vytvorí TvhAuthTokenClient (token-based access, žiadne
-		username/password potrebné). Použité pre m3u_tvh_enricher (channel
-		tags pre group-title, UUID pre tvg-id).
+		For TVH hosted M3U playlists the auth token is extracted from the URL itself
+		and a TvhAuthTokenClient is created (token based access, no username/password
+		needed). Used by m3u_tvh_enricher (channel tags for group-title, UUID for
+		tvg-id).
 
-		Standalone M3U use-case (TVH URL nie je v M3U): vráti None,
-		manager beží bez TVH enrichment.
+		Standalone M3U use case (not a TVH URL): returns None, the manager runs
+		without TVH enrichment.
 
-		FIX 1.0.0 (H): framework vracia pre type="bool" setting `bool`, nie
-		string — `(True or '').lower()` padal na AttributeError a except
-		vrátil None (enrichment vypnutý práve keď bol ZAPNUTÝ) a naopak
-		`False` prešiel ako zapnuté. Teraz riadna bool koercia.
+		The framework returns `bool` for a type="bool" setting, not a string -
+		`(True or '').lower()` failed with AttributeError and the except returned
+		None (enrichment disabled exactly when it was ENABLED) and `False` passed as
+		enabled. Now a proper bool coercion.
 		"""
 		try:
-			# Toggle settings — user môže explicitne vypnúť TVH enrichment
+			# toggle settings - the user may explicitly disable the TVH enrichment
 			v = self.get_setting('m3u_enrich_from_tvh')
 			enrich = True if v is None or v == '' else self._to_bool(v)
 			if not enrich:
@@ -634,9 +628,9 @@ class E2M3U2BouquetContentProvider(CommonContentProvider):
 		raise AddonInfoException(self._('✓ M3U refresh started in background'))
 
 	def action_m3u_picon_refresh(self):
-		"""FIX 1.0.0 (B): plný reset piconov — zmaže všetky picony doplnku
-		(aj kategórií, ktoré už v playliste nie sú) a stiahne ich nanovo
-		v rámci refreshu na pozadí."""
+		"""Full picon reset - deletes all picons of the addon (including categories
+		no longer in the playlist) and downloads them again as part of a background
+		refresh."""
 		mgr = self._maybe_init_m3u_manager()
 		if mgr is None or not mgr.is_enabled():
 			raise AddonInfoException(self._(
@@ -645,9 +639,9 @@ class E2M3U2BouquetContentProvider(CommonContentProvider):
 		raise AddonInfoException(self._('✓ Picon reset + refresh started in background'))
 
 	def action_m3u_inject_epg(self):
-		# FIX 0.2.1 (audit, Juraj): EPG injection beží na pozadí (rovnako ako
-		# Tvheadend), lebo pri veľkom XMLTV (tisíce events) môže trvať
-		# niekoľko sekúnd a blokovala by UI.
+		# the EPG injection runs in the background (like in Tvheadend), because with
+		# a big XMLTV (thousands of events) it may take several seconds and would
+		# block the UI.
 		mgr = self._maybe_init_m3u_manager()
 		if mgr is None or not mgr.is_enabled():
 			raise AddonInfoException(self._(
@@ -670,7 +664,7 @@ class E2M3U2BouquetContentProvider(CommonContentProvider):
 	def action_m3u_cleanup(self):
 		mgr = self._maybe_init_m3u_manager()
 		if mgr is None:
-			# Fallback bez manager-a — manual file delete
+			# fallback without a manager - manual file delete
 			removed = 0
 			for fn in _bouquet_files():
 				try:
@@ -689,8 +683,8 @@ class E2M3U2BouquetContentProvider(CommonContentProvider):
 
 		try:
 			stats = mgr.cleanup()
-			# FIX 1.0.0 (review): ručný cleanup so zapnutým exportom nesmie
-			# nechať plánovač mŕtvy — timery ostávajú/obnovia sa
+			# a manual cleanup with the export enabled must not leave the scheduler
+			# dead - the timers stay / are restored
 			if mgr.can_run():
 				self._schedule_timers(mgr)
 			if stats and stats.get('deferred'):
