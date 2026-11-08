@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='UTF-8'?>
 <addons>
-<addon id="plugin.video.e2m3u2bouquet" name="E2m3u2bouquet" version="1.0.0" hash="a7e6ae037162ba17a79e56f7f043ee3d" rhash="49bd0c2e89768cdbf17fd495ea8dcbec" />
-<addon id="plugin.video.oktagontv" name="OKTAGON.tv" version="1.0.1" hash="3f75d4171ab7e477259096d5c66c117e" rhash="fcee0d2861b10de267992b449e7f4e7f" />
-<addon id="plugin.video.playlive" name="PlayLive.net" version="1.0.0" hash="e7e915fe4ec5a5e531eee12a874763b4" rhash="67789382f603768db73e2fe9da89a2a8" />
-<addon id="plugin.video.tvheadend" name="Tvheadend" version="1.0.2" hash="419b328d8cbd425b6d0a92e69801f6be" rhash="0683877ab9c1540d440b292d43542331" />
+<addon id="plugin.video.e2m3u2bouquet" name="E2m3u2bouquet" version="1.1" hash="9feeac3f204bab7751b8d0a66415cbb0" rhash="c578a09a25f659d1e370088887639838" />
+<addon id="plugin.video.oktagontv" name="OKTAGON.tv" version="1.1" hash="a672204336974e0c6137d2bd4e524de8" rhash="38dd4182f6aea89883786935117679b6" />
+<addon id="plugin.video.playlive" name="PlayLive.net" version="1.1" hash="a3c4ea4f936a6f67eed574ceea4a71e1" rhash="cd3e9f363c523b993d3e680f1e9412a9" />
+<addon id="plugin.video.tvheadend" name="Tvheadend" version="1.1" hash="f76ea99e86c67512e8585364925f9318" rhash="c97d5321bc6a466b1f595732ee5c4ba4" />
 </addons>
