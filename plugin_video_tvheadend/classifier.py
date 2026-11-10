@@ -798,7 +798,8 @@ def _load_corpus_if_needed():
 	out = {}
 	for k, code in raw_titles.items():
 		sub = _CORPUS_CODE_TO_SUBCAT.get(code)
-		if sub is None or not isinstance(k, str):
+		# json keys are unicode on py2 - a check for `str` skipped the whole corpus there
+		if sub is None or not isinstance(k, type(u'')):
 			continue
 		if k:
 			out[k] = sub

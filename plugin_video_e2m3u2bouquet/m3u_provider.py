@@ -106,15 +106,19 @@ def _strip_bom(s):
 
 
 def _decode_bytes(b):
-	"""Best-effort decode of HTTP body bytes -> str."""
-	if isinstance(b, str):
+	"""Best-effort decode of HTTP body bytes -> text (unicode on py2, str on py3)."""
+	# `str` is the byte string on py2 - the check must be for bytes, otherwise the
+	# playlist stayed undecoded there (a BOM wasn't stripped and a playlist that
+	# isn't UTF-8 failed later in the parser)
+	if not isinstance(b, bytes):
 		return b
-	for enc in ('utf-8', 'utf-8-sig', 'latin-1'):
+	# cp1250 before latin-1: playlists that are not UTF-8 are usually CZ/SK ones
+	for enc in ('utf-8', 'cp1250', 'latin-1'):
 		try:
 			return b.decode(enc)
 		except Exception:
 			continue
-	return b.decode('utf-8', errors='replace')
+	return b.decode('utf-8', 'replace')
 
 
 def _maybe_decompress(data, url=''):

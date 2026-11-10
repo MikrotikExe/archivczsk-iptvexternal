@@ -85,7 +85,8 @@ class TvhStreamUrlMixin(object):
 			return None
 		# HTSP mode: marker 'htsp_dvr:<idStr>' -> DIRECT TVH HTTP URL
 		# (dvrfile/<idStr>), like the 9981 mode. No proxy via 18888.
-		if isinstance(entry_url_field, str) and entry_url_field.startswith('htsp_dvr:'):
+		# type(u''): the marker is unicode on py2 and `str` didn't match it there
+		if isinstance(entry_url_field, type(u'')) and entry_url_field.startswith('htsp_dvr:'):
 			id_str = entry_url_field.split(':', 1)[1]  # hex idStr
 			return self._url_with_creds(self._url('dvrfile/%s' % id_str))
 		return self._url_with_creds(self._url(entry_url_field))

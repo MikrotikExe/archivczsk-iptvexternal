@@ -1,4 +1,9 @@
 E2m3u2bouquet plugin pre archivCZSK
+Verzia 1.2 (10.11.2026)
+================================================================
+- playlisty, ktoré nie sú v UTF-8 (napr. Windows-1250), sa načítajú so správnou
+  diakritikou; na starších prijímačoch s Python 2.7 (VTi) pri nich doplnok už nezlyhá
+
 Verzia 1.1 (08.11.2026)
 ================================================================
 - ikona doplnku sa zobrazuje aj na starších prijímačoch (VTi, Python 2.7)

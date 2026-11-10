@@ -1,4 +1,11 @@
 Tvheadend plugin pre archivCZSK
+Verzia 1.2 (10.11.2026)
+================================================================
+- po zmene nastavení pri nedostupnom serveri už menu nezostane prázdne - zobrazí sa
+  chyba, možnosť skúsiť znova a Nastavenia
+- opravy pre staršie prijímače s Python 2.7 (VTi): hľadanie v archíve, režim HTSP,
+  zaradenie nahrávok do kategórií a načítanie online údajov o filmoch
+
 Verzia 1.1 (08.11.2026)
 ================================================================
 - ikona doplnku sa zobrazuje aj na starších prijímačoch (VTi, Python 2.7)

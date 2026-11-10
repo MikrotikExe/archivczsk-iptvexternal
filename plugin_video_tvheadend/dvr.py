@@ -291,6 +291,11 @@ class DvrMixin(object):
 					info_labels={'title': self._("TVH not configured")})
 			return
 
+		# the keyboard popup returns a byte string on py2 - the search below works
+		# with text (unicodedata.normalize() raises TypeError for a byte string)
+		if isinstance(keyword, bytes):
+			keyword = keyword.decode('utf-8', 'replace')
+
 		if not keyword or len(keyword.strip()) < 2:
 			self.add_dir(
 				self._("Please type at least 2 characters."),

@@ -320,9 +320,13 @@ def _save_cache(force=False):
 			tmp = _cache_path() + '.tmp'
 			# io.open + fallback for os.replace (Py3-only),
 			# same pattern as in _watched_history._save_watched_history().
+			data = json.dumps(_CACHE_STATE['data'], ensure_ascii=False, indent=1)
+			# io text file needs text - on py2 json.dumps() returns a byte string
+			# for ASCII-only data and the write failed with TypeError
+			if isinstance(data, bytes):
+				data = data.decode('utf-8')
 			with io.open(tmp, 'w', encoding='utf-8') as f:
-				f.write(json.dumps(_CACHE_STATE['data'],
-				                   ensure_ascii=False, indent=1))
+				f.write(data)
 			dst = _cache_path()
 			if hasattr(os, 'replace'):
 				os.replace(tmp, dst)
@@ -563,11 +567,12 @@ def _enqueue_for_prefetch(key, original_title):
 
 		# Start worker if not running
 		if _PREFETCH_THREAD is None or not _PREFETCH_THREAD.is_alive():
+			# daemon is set as an attribute - Thread(daemon=...) doesn't exist on py2
 			_PREFETCH_THREAD = threading.Thread(
 				target=_prefetch_worker,
 				name='imdb_lookup_prefetch',
-				daemon=True,
 			)
+			_PREFETCH_THREAD.daemon = True
 			_PREFETCH_THREAD.start()
 
 

@@ -102,15 +102,21 @@ class ConnectionMixin(object):
 		# test the TVH connectivity (without raising - a failure doesn't block the
 		# plugin, the Settings menu stays accessible even when TVH is temporarily down)
 		tvh_ok = False
+		tvh_err = ''
 		if self.tvh.is_configured():
 			try:
 				self.tvh.check_login()
 				tvh_ok = True
-			except Exception:
+			except Exception as e:
 				tvh_ok = False
+				tvh_err = str(e)
 		# update the cache so _check_tvh_silent() doesn't go to the server again right away
 		_TVH_LOGIN_CACHE['ts'] = int(time.time())
 		_TVH_LOGIN_CACHE['ok'] = tvh_ok
+		# root() decides by 'reason' - without it the menu stayed completely empty
+		# (not even Settings) until this cache entry expired
+		_TVH_LOGIN_CACHE['reason'] = 'ok' if tvh_ok else 'unreachable'
+		_TVH_LOGIN_CACHE['last_error'] = tvh_err
 
 		# TVH-related background work only with a working connection
 		if tvh_ok:
@@ -155,7 +161,10 @@ class ConnectionMixin(object):
 							self.tvh.htsp_fetch_metadata(with_epg=True)
 						except Exception:
 							pass
-					_th.Thread(target=_prefetch, daemon=True).start()
+					# Thread(daemon=...) doesn't exist on py2 (TypeError)
+					_pt = _th.Thread(target=_prefetch)
+					_pt.daemon = True
+					_pt.start()
 			except Exception:
 				pass
 

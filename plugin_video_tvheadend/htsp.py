@@ -28,6 +28,18 @@ def _to_bytes(s):
 	return s if isinstance(s, bytes) else s.encode('utf-8')
 
 
+# py2: `bytes` is `str`, so a native string can't be told from binary data by its
+# type - strings are sent as HMF_STR and binary values are passed as bytearray.
+# (Previously every py2 string, including "method", went out as HMF_BIN and the
+# server didn't understand the request.) `long` covers big py2 integers.
+_PY2 = bytes is str
+_TEXT = type(u'')
+try:
+	_INT = (int, long)  # noqa: F821 - py2 only
+except NameError:
+	_INT = (int,)
+
+
 # ---- HTSMSG (the same as in the diagnostics) ----
 def _int_min(n):
 	if n == 0: return b'\x00'
@@ -41,11 +53,13 @@ def _ser_field(name, value):
 	nb = _to_bytes(name)
 	if isinstance(value, bool):
 		typ, data = HMF_S64, _int_min(1 if value else 0)
-	elif isinstance(value, int):
+	elif isinstance(value, _INT):
 		typ, data = HMF_S64, _int_min(value)
-	elif isinstance(value, bytes):
+	elif isinstance(value, bytearray):
+		typ, data = HMF_BIN, bytes(value)
+	elif isinstance(value, bytes) and not _PY2:
 		typ, data = HMF_BIN, value
-	elif isinstance(value, str):
+	elif isinstance(value, (bytes, _TEXT)):
 		typ, data = HMF_STR, _to_bytes(value)
 	elif isinstance(value, dict):
 		typ, data = HMF_MAP, _ser_map(value)
@@ -200,7 +214,8 @@ class HTSPClient(object):
 	def _auth(self):
 		if self.pwd and self.challenge:
 			digest = hashlib.sha1(_to_bytes(self.pwd) + self.challenge).digest()
-			s = self._send('authenticate', {'username': self.user, 'digest': digest})
+			# bytearray = binary field on both Python versions (see _ser_field)
+			s = self._send('authenticate', {'username': self.user, 'digest': bytearray(digest)})
 		else:
 			s = self._send('authenticate', {'username': self.user})
 		reply = self._recv_reply(s)
