@@ -195,6 +195,7 @@ from ._htsp_api import TvhHtspApiMixin
 from ._stream_urls import TvhStreamUrlMixin
 from ._data_api import TvhDataApiMixin
 from ._picons import TvhPiconMixin
+from ._common import pstate_of
 
 
 class Tvheadend(TvhHtspApiMixin, TvhStreamUrlMixin, TvhDataApiMixin, TvhPiconMixin, object):
@@ -215,14 +216,14 @@ class Tvheadend(TvhHtspApiMixin, TvhStreamUrlMixin, TvhDataApiMixin, TvhPiconMix
 	STREAM_CHID_ENDPOINT = 'stream/channelid/%s'
 	STREAM_SVC_ENDPOINT  = 'stream/service/%s'
 
-	# channel cache with a TTL of 60 seconds
-	_channels_cache = ExpiringLRUCache(1, default_timeout=60) if ExpiringLRUCache else None
-
 	def __init__(self, cp):
 		self.cp = cp
+		# channel cache with a TTL of 60 seconds - one per instance, because every
+		# configuration profile has its own server/user and so its own channel list
+		self._channels_cache = ExpiringLRUCache(1, default_timeout=60) if ExpiringLRUCache else None
 		self._ = cp._
 		self.req = cp.get_requests_session()
-		self._img_cache_dir = '/tmp/archivczsk_tvheadend_img'
+		self._img_cache_dir = pstate_of(cp).img_cache_dir
 		# HTSP mode: metadata cache (channels/tags/EPG/DVR from one fetch)
 		self._htsp_meta = None
 		self._htsp_meta_ts = 0

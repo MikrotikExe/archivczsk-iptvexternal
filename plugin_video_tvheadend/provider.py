@@ -46,7 +46,7 @@ except Exception:
 # The picon cache stays in /tmp because it can be regenerated and tmpfs is fast.
 
 from ._watched_history import _load_watched_history
-from ._common import _get_dvr_finished_cached
+from ._common import _get_dvr_finished_cached, ProfileState
 
 
 from .classifier import (
@@ -82,6 +82,8 @@ class TvheadendContentProvider(DiagnosticsMixin, LiveMixin, ActionsMixin, DvrMix
 
 	def __init__(self, *args, **kwargs):
 		CommonContentProvider.__init__(self, *args, **kwargs)
+		# state and data files of this configuration profile (see ProfileState)
+		self.pstate = ProfileState(self)
 		self.tvh = Tvheadend(self)
 		self._bouquet_gen = None
 		# flag for a forced EPG injection once per plugin run. After a GUI /
@@ -224,7 +226,7 @@ class TvheadendContentProvider(DiagnosticsMixin, LiveMixin, ActionsMixin, DvrMix
 			# categories appear on the next opening (after the prefetch / TTL).
 			try:
 				dvr_for_cats = _get_dvr_finished_cached(self.tvh)
-				_, _, _counts, _, _ = _get_classified_dvr(dvr_for_cats)
+				_, _, _counts, _, _ = _get_classified_dvr(dvr_for_cats, self.pstate.dvr_classify_cache)
 				for cat_id, label_base in _CAT_LABELS_ORDER:
 					n = _counts.get(cat_id, 0)
 					if n <= 0:
@@ -246,7 +248,7 @@ class TvheadendContentProvider(DiagnosticsMixin, LiveMixin, ActionsMixin, DvrMix
 			# and before Settings (the logical place for "quick jump to recently
 			# watched").
 			try:
-				_wh = _load_watched_history()
+				_wh = _load_watched_history(self.pstate)
 				if _wh:
 					self.add_dir(self._("Recently watched"),
 					             cmd=self.recently_watched,

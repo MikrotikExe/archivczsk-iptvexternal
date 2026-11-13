@@ -26,7 +26,7 @@ import os
 import re
 import threading
 
-from ._paths import data_path
+from ._common import pstate_of
 
 _PICON_DIRS = ('/usr/share/enigma2/picon', '/media/hdd/picon', '/media/usb/picon')
 _PICON_SOURCES_FILE = 'picon_sources.json'
@@ -43,7 +43,7 @@ class BouquetPiconsMixin(object):
 	# source index
 	# ------------------------------------------------------------------
 	def _picon_sources_path(self):
-		return data_path(_PICON_SOURCES_FILE)
+		return pstate_of(self.cp).data_path(_PICON_SOURCES_FILE)
 
 	def _picon_sources_load(self):
 		try:
@@ -169,11 +169,7 @@ class BouquetPiconsMixin(object):
 		# pair the bouquet service refs with the channels for TV and radio.
 		mapping = []  # (picon_name, icon_public_url)
 		base = "/etc/enigma2"
-		bouquet_files = [
-			("userbouquet.tvheadend_tv.tv", "tv"),
-			("userbouquet.tvheadend_radio.radio", "radio"),
-			("userbouquet.tvheadend_radio.tv", "radio"),
-		]
+		bouquet_files = self._own_bouquet_files()
 
 		for fn, ctype in bouquet_files:
 			path = os.path.join(base, fn)

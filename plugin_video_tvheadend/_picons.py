@@ -7,7 +7,7 @@ import re
 import time
 import threading
 
-from ._paths import data_path
+from ._common import pstate_of
 from tools_archivczsk.contentprovider.exception import AddonErrorException
 
 # PIL is optional - used only for icon conversion
@@ -28,8 +28,7 @@ except ImportError:
 
 # --------------------------------------------------------------------------
 _PICON_TTL_DAYS = 7
-# stamp in the persistent data dir, not in /tmp
-_PICON_STAMP = data_path("tvh_picon.stamp")
+# the stamps are in the persistent data dir of the configuration profile (pstate_of(self.cp))
 _PICON_MAX_WORKERS = 6
 # EARLY-ABORT against OOM on weak boxes.
 # When the server has NO imagecache picons at all (e.g. a misconfigured TVH
@@ -183,7 +182,7 @@ class TvhPiconMixin(object):
 			last = 0
 			if cache_has_files:
 				try:
-					last = int(os.path.getmtime(_PICON_STAMP))
+					last = int(os.path.getmtime(pstate_of(self.cp).picon_stamp))
 				except Exception:
 					pass
 
@@ -199,7 +198,7 @@ class TvhPiconMixin(object):
 					pass
 
 			# Stamp for copying - delete when the picon dir is empty
-			_PICON_COPY_STAMP = data_path('tvh_picon_copy.stamp')
+			_PICON_COPY_STAMP = pstate_of(self.cp).picon_copy_stamp
 			if picon_dir_empty:
 				try:
 					if os.path.isfile(_PICON_COPY_STAMP):
@@ -311,7 +310,7 @@ class TvhPiconMixin(object):
 				len(channels), no_icon, skipped, pre_404_skipped, len(jobs)))
 
 			if not jobs:
-				self._write_stamp(_PICON_STAMP, now)
+				self._write_stamp(pstate_of(self.cp).picon_stamp, now)
 				self._log_picon('Nothing to download, stamp updated')
 				return
 
@@ -431,7 +430,7 @@ class TvhPiconMixin(object):
 				except Exception:
 					pass
 
-			self._write_stamp(_PICON_STAMP, now)
+			self._write_stamp(pstate_of(self.cp).picon_stamp, now)
 			# summary split into 404 vs others
 			# + aborted (skipped after the early-abort)
 			other_err = err_count[0] - err_404_count[0]

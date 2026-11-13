@@ -18,7 +18,7 @@ from __future__ import absolute_import, unicode_literals, print_function
 import os
 import time
 
-from ._common import _BOUQUET_REFRESH_STAMP, _EXPORT_TRIGGER_STAMP, _EXPORT_TRIGGER_TTL_SEC
+from ._common import pstate_of, _EXPORT_TRIGGER_TTL_SEC
 from .classifier import _invalidate_classify_cache
 
 # mirror of the provider: the bouquet generator is optional (graceful degradation
@@ -50,7 +50,7 @@ class ActionsMixin(object):
 			now = int(time.time())
 			last = 0
 			try:
-				last = int(os.path.getmtime(_BOUQUET_REFRESH_STAMP))
+				last = int(os.path.getmtime(pstate_of(self).bouquet_refresh_stamp))
 			except Exception:
 				pass
 			# with the retry stamp (mtime in the future via a touch trick would be
@@ -64,10 +64,10 @@ class ActionsMixin(object):
 				# set the stamp so the next attempt is in 5 min
 				retry_at = now - interval + 300
 				try:
-					os.utime(_BOUQUET_REFRESH_STAMP, (retry_at, retry_at))
+					os.utime(pstate_of(self).bouquet_refresh_stamp, (retry_at, retry_at))
 				except Exception:
 					try:
-						with open(_BOUQUET_REFRESH_STAMP, 'w') as f:
+						with open(pstate_of(self).bouquet_refresh_stamp, 'w') as f:
 							f.write(str(retry_at))
 					except Exception:
 						pass
@@ -80,7 +80,7 @@ class ActionsMixin(object):
 				self._bouquet_gen.bouquet_settings_changed('interval_trigger', None)
 				# scheduled successfully -> stamp now
 				try:
-					with open(_BOUQUET_REFRESH_STAMP, 'w') as f:
+					with open(pstate_of(self).bouquet_refresh_stamp, 'w') as f:
 						f.write(str(now))
 				except Exception:
 					pass
@@ -92,9 +92,9 @@ class ActionsMixin(object):
 				# retry in 5 min
 				retry_at = now - interval + 300
 				try:
-					with open(_BOUQUET_REFRESH_STAMP, 'w') as f:
+					with open(pstate_of(self).bouquet_refresh_stamp, 'w') as f:
 						f.write(str(retry_at))
-					os.utime(_BOUQUET_REFRESH_STAMP, (retry_at, retry_at))
+					os.utime(pstate_of(self).bouquet_refresh_stamp, (retry_at, retry_at))
 				except Exception:
 					pass
 		except Exception:
@@ -118,14 +118,14 @@ class ActionsMixin(object):
 				now  = int(time.time())
 				last = 0
 				try:
-					last = int(os.path.getmtime(_EXPORT_TRIGGER_STAMP))
+					last = int(os.path.getmtime(pstate_of(self).export_trigger_stamp))
 				except Exception:
 					pass
 				if last and (now - last) < int(_EXPORT_TRIGGER_TTL_SEC):
 					return
 				# write the stamp before the start - protection against request bursts
 				try:
-					with open(_EXPORT_TRIGGER_STAMP, 'w') as f:
+					with open(pstate_of(self).export_trigger_stamp, 'w') as f:
 						f.write(str(now))
 				except Exception:
 					return
@@ -190,7 +190,7 @@ class ActionsMixin(object):
 					except Exception:
 						pass
 					try:
-						_invalidate_classify_cache()
+						_invalidate_classify_cache(self.pstate.dvr_classify_cache)
 					except Exception:
 						pass
 
@@ -198,9 +198,8 @@ class ActionsMixin(object):
 					#    generated from scratch (not overwritten). The framework
 					#    creates them again in refresh_bouquet.
 					base = "/etc/enigma2"
-					for fn in ("userbouquet.tvheadend_tv.tv",
-					           "userbouquet.tvheadend_radio.radio",
-					           "userbouquet.tvheadend_radio.tv"):
+					# only the files of this configuration profile
+					for fn, _ctype in self._bouquet_gen._own_bouquet_files():
 						p = os.path.join(base, fn)
 						try:
 							if os.path.isfile(p):
@@ -213,8 +212,8 @@ class ActionsMixin(object):
 
 					# 3) clear the bouquet cache + stamp + reset _channels
 					try:
-						if os.path.exists(_BOUQUET_REFRESH_STAMP):
-							os.remove(_BOUQUET_REFRESH_STAMP)
+						if os.path.exists(pstate_of(self).bouquet_refresh_stamp):
+							os.remove(pstate_of(self).bouquet_refresh_stamp)
 					except Exception:
 						pass
 					try:
@@ -244,7 +243,7 @@ class ActionsMixin(object):
 
 					# write a new stamp
 					try:
-						with open(_BOUQUET_REFRESH_STAMP, 'w') as f:
+						with open(pstate_of(self).bouquet_refresh_stamp, 'w') as f:
 							f.write(str(int(time.time())))
 					except Exception:
 						pass
@@ -376,7 +375,7 @@ class ActionsMixin(object):
 			# clear the DVR classification cache too (otherwise its content would stay
 			# stale for 60s even though the channels changed)
 			try:
-				_invalidate_classify_cache()
+				_invalidate_classify_cache(self.pstate.dvr_classify_cache)
 			except Exception:
 				pass
 			self.add_dir(self._("✓ TVH channel cache cleared"),
@@ -467,7 +466,7 @@ class ActionsMixin(object):
 					except Exception:
 						pass
 					try:
-						_invalidate_classify_cache()
+						_invalidate_classify_cache(self.pstate.dvr_classify_cache)
 					except Exception:
 						pass
 

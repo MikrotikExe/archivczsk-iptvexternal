@@ -15,8 +15,7 @@ import sys
 import time
 from datetime import datetime
 
-from ._paths import data_path, get_data_dir
-from ._common import _FAST_RECOVERY_STATE, _BOUQUET_REFRESH_STAMP
+from ._common import pstate_of
 from ._watched_history import _set_watched_position
 
 
@@ -117,7 +116,7 @@ class DiagnosticsMixin(object):
 			try:
 				lines.append("◆ %s: %s" %
 				             (self._("Last TVH bouquet refresh"),
-				              _fmt_age(_BOUQUET_REFRESH_STAMP)))
+				              _fmt_age(pstate_of(self).bouquet_refresh_stamp)))
 			except Exception:
 				pass
 
@@ -170,8 +169,8 @@ class DiagnosticsMixin(object):
 			pass
 		# cancel the fast-recovery poll if it runs
 		try:
-			ev = _FAST_RECOVERY_STATE.get('stop_event')
-			if ev is not None and _FAST_RECOVERY_STATE.get('running'):
+			ev = pstate_of(self).fast_recovery.get('stop_event')
+			if ev is not None and pstate_of(self).fast_recovery.get('running'):
 				ev.set()
 		except Exception:
 			pass
@@ -210,13 +209,13 @@ class DiagnosticsMixin(object):
 			('/etc/enigma2/bouquets.tv', self._("Bouquets index")),
 			('/usr/share/enigma2/picon', self._("Picon directory")),
 			# the stamps are in the persistent data dir, not in /tmp
-			(data_path('tvh_bouquet_refresh.stamp'),
+			(pstate_of(self).data_path('tvh_bouquet_refresh.stamp'),
 				self._("TVH refresh stamp")),
 			# stable channel SIDs + picon source index
-			(data_path('bouquet_sids.json'), self._("Channel SID map")),
-			(data_path('picon_sources.json'), self._("Picon source index")),
+			(pstate_of(self).data_path('bouquet_sids.json'), self._("Channel SID map")),
+			(pstate_of(self).data_path('picon_sources.json'), self._("Picon source index")),
 			# plugin data directory - shows an overview
-			(get_data_dir(), self._("Plugin data dir")),
+			(pstate_of(self).data_dir, self._("Plugin data dir")),
 			# ArchivCZSK common log
 			('/tmp/archivCZSK.log', self._("ArchivCZSK log")),
 		]
@@ -279,7 +278,7 @@ class DiagnosticsMixin(object):
 				save_resume = True
 			if not save_resume:
 				return
-			_set_watched_position(data_item, position, duration)
+			_set_watched_position(data_item, position, duration, self.pstate)
 		except Exception:
 			# defensive - the stats() callback must never crash the plugin,
 			# it is a non-critical feature.

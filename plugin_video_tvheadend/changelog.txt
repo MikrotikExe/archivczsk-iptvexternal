@@ -1,4 +1,10 @@
 Tvheadend plugin pre archivCZSK
+Verzia 1.3 (13.11.2026)
+================================================================
+- podpora profilov ArchivCZSK: druhý Tvheadend server sa dá pridať ako nový profil
+  doplnku, každý profil má vlastné nastavenia, bouquety, pikony a históriu
+- doplnok už nezasahuje do sťahovania pikon a do rádio bouquetov iných doplnkov
+
 Verzia 1.2 (10.11.2026)
 ================================================================
 - po zmene nastavení pri nedostupnom serveri už menu nezostane prázdne - zobrazí sa

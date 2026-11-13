@@ -11,6 +11,10 @@ def _open_utf8(path, mode='r'):
 	return _io.open(path, mode, encoding='utf-8', errors='ignore')
 
 
+# userbouquet file of a configuration profile: userbouquet.tvheadend_<profile id>_...
+_PROFILE_BOUQUET_RE = re.compile(r'^userbouquet\.tvheadend_[0-9a-f]{12}_')
+
+
 class BouquetCommonMixin(object):
 	"""Common helper methods for TvheadendBouquetXmlEpgGenerator:
 	logging, settings coercion, tag normalisation, language pick."""
@@ -25,6 +29,40 @@ class BouquetCommonMixin(object):
 			self.cp.log_debug('[Tvheadend.bouquet] ' + str(msg))
 		except Exception:
 			pass
+
+	def _bouquet_file_name(self, channel_type, ext='tv'):
+		"""File name of the userbouquet of this configuration profile for the channel
+		type ('tv' / 'radio') - built the same way as the framework BouquetGenerator does
+		it (prefix = short addon id + channel type + profile id when run as a profile).
+		The radio bouquet is renamed to the 'radio' extension by _fix_radio_bouquet_filenames.
+		"""
+		prefix = self.prefix + '_' + channel_type
+		profile_info = self.get_profile_info()
+		if profile_info is not None:
+			prefix = prefix + '_' + profile_info[0]
+		return 'userbouquet.%s.%s' % (prefix, ext)
+
+	def _own_bouquet_files(self):
+		"""[(file name, channel type)] of all userbouquet files of this configuration
+		profile. Files of other profiles and of other addons must never be touched."""
+		return [
+			(self._bouquet_file_name('tv'), 'tv'),
+			(self._bouquet_file_name('radio', 'radio'), 'radio'),
+			(self._bouquet_file_name('radio'), 'radio'),
+		]
+
+	def _is_own_radio_bouquet(self, fn):
+		"""True when the file is the radio userbouquet of this configuration profile.
+		The main profile accepts also the radio bouquet names of old addon versions."""
+		if fn in (self._bouquet_file_name('radio'), self._bouquet_file_name('radio', 'radio')):
+			return True
+
+		if self.get_profile_info() is None:
+			lfn = fn.lower()
+			if lfn.startswith('userbouquet.tvheadend') and not _PROFILE_BOUQUET_RE.match(lfn):
+				return ("radio" in lfn) or ("radia" in lfn) or ("rádio" in lfn) or ("rádia" in lfn)
+
+		return False
 
 	def get_setting(self, name):
 		# The hardcoded overrides `enable_xmlepg=False`, `xmlepg_dir=''`,

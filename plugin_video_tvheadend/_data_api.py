@@ -5,7 +5,7 @@ from __future__ import absolute_import, unicode_literals
 class TvhDataApiMixin(object):
 	"""Data accessors for the Tvheadend class: channels/tags/EPG-now/DVR.
 	Delegates to api_get/api_get_all (core) and the HTSP mixin methods via MRO;
-	uses the shared class-level cache self._channels_cache (defined in core)."""
+	uses the cache self._channels_cache of this client instance (created in core)."""
 
 	def get_tags(self):
 		if self.is_htsp_mode():

@@ -88,7 +88,9 @@ class BouquetRadioMixin(object):
 				continue
 			if not fn.endswith(".tv"):
 				continue
-			if not (("radio" in lfn) or ("radia" in lfn) or ("rádio" in lfn) or ("rádia" in lfn)):
+			# only the radio bouquet of this configuration profile - never files of
+			# other profiles or of other addons
+			if not self._is_own_radio_bouquet(fn):
 				continue
 
 			src = os.path.join(base, fn)
@@ -121,7 +123,7 @@ class BouquetRadioMixin(object):
 			changed = False
 			for line in lines:
 				m = re.search(r'FROM BOUQUET \"(userbouquet\.[^\"]+)\.tv\"', line)
-				if m:
+				if m and self._is_own_radio_bouquet(m.group(1) + ".tv"):
 					base_name = m.group(1)
 					new_line = line.replace(base_name + ".tv", base_name + ".radio")
 					if new_line != line:
@@ -135,7 +137,7 @@ class BouquetRadioMixin(object):
 			remove_from_tv.append(fn[:-3] + ".radio")
 		self._remove_from_bouquets_tv(sorted(set(remove_from_tv)))
 
-		target = "userbouquet.tvheadend_radio.radio"
+		target = self._bouquet_file_name('radio', 'radio')
 		if os.path.isfile(os.path.join(base, target)):
 			self._ensure_bouquets_radio_has(target)
 			self._log("_fix_radio_bouquet_filenames: done (target %s already exists, renamed=%d)"
@@ -147,7 +149,7 @@ class BouquetRadioMixin(object):
 				lfn = fn.lower()
 				if not fn.startswith("userbouquet.") or not fn.endswith(".radio"):
 					continue
-				if "tvheadend" in lfn and ("radio" in lfn or "radia" in lfn or "rádio" in lfn or "rádia" in lfn):
+				if self._is_own_radio_bouquet(fn):
 					self._ensure_bouquets_radio_has(fn)
 					self._log("_fix_radio_bouquet_filenames: done (renamed=%d, found existing radio bouquet=%s)"
 					          % (len(renamed_to), fn))
@@ -166,8 +168,8 @@ class BouquetRadioMixin(object):
 		# `userbouquet.<prefix>.tv` files (by `userbouquet_file_name`). The Tvheadend
 		# radio userbouquet has the `.radio` extension (after the
 		# _fix_radio_bouquet_filenames rename), so the framework doesn't catch it.
-		# This method finishes the job: deletes the orphaned .radio files of the
-		# 'tvheadend' prefix and removes their references from bouquets.radio.
+		# This method finishes the job: deletes the orphaned .radio file of this
+		# configuration profile and removes its reference from bouquets.radio.
 		base = "/etc/enigma2"
 		try:
 			files = os.listdir(base)
@@ -182,9 +184,10 @@ class BouquetRadioMixin(object):
 				continue
 			if not fn.endswith(".radio"):
 				continue
-			# safety check: delete only tvheadend bouquets, not e.g.
-			# m3u_iptv.radio (from e2m3u2bouquet) or favourites.radio.
-			if "tvheadend" not in lfn:
+			# safety check: delete only the radio bouquet of this configuration profile,
+			# not e.g. m3u_iptv.radio (from e2m3u2bouquet), favourites.radio or the
+			# bouquet of another profile.
+			if not self._is_own_radio_bouquet(fn):
 				continue
 
 			path = os.path.join(base, fn)

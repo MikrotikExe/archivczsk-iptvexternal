@@ -6,10 +6,10 @@ login cache, watchdog and fast-recovery polling.
 The most central block - controls the connection life cycle. The mixin is
 attached to TvheadendContentProvider via inheritance.
 
-IMPORTANT: the state _TVH_LOGIN_CACHE / _WATCHDOG_STATE / _FAST_RECOVERY_STATE
-are mutable objects from _common, which these methods change EXCLUSIVELY in-place
-(no `global` + rebind). An import from _common therefore shares the same object
-across modules and mutations are visible everywhere.
+IMPORTANT: the login cache, the watchdog state and the fast-recovery state belong to
+the configuration profile (ProfileState in _common, reached with pstate_of(self)) -
+every profile talks to its own server. They are mutable objects which these methods
+change EXCLUSIVELY in-place (no rebind), so mutations are visible everywhere.
 
 Thread workers (_loop, _poll_loop, _tick, _prefetch, _boot_epg_inject), eTimer,
 threading and imdb_lookup are nested/local imports and travel with the methods.
@@ -21,10 +21,9 @@ from __future__ import absolute_import, unicode_literals, print_function
 import sys
 import time
 from ._common import (
-	_BOUQUET_REFRESH_STAMP,
-	_TVH_LOGIN_CACHE, _TVH_LOGIN_CACHE_TTL_OK, _TVH_LOGIN_CACHE_TTL_FAIL,
-	_WATCHDOG_STATE, _WATCHDOG_INTERVAL_MS,
-	_FAST_RECOVERY_STATE, _FAST_RECOVERY_LOCK,
+	pstate_of,
+	_TVH_LOGIN_CACHE_TTL_OK, _TVH_LOGIN_CACHE_TTL_FAIL,
+	_WATCHDOG_INTERVAL_MS,
 	_FAST_RECOVERY_INTERVAL_SEC, _FAST_RECOVERY_MAX_ATTEMPTS,
 	_maybe_cleanup_poster_cache,
 )
@@ -63,7 +62,7 @@ class ConnectionMixin(object):
 
 		# clean the poster cache (at most once a week) - here, not in __init__
 		try:
-			_maybe_cleanup_poster_cache()
+			_maybe_cleanup_poster_cache(pstate_of(self))
 		except Exception:
 			pass
 
@@ -111,12 +110,12 @@ class ConnectionMixin(object):
 				tvh_ok = False
 				tvh_err = str(e)
 		# update the cache so _check_tvh_silent() doesn't go to the server again right away
-		_TVH_LOGIN_CACHE['ts'] = int(time.time())
-		_TVH_LOGIN_CACHE['ok'] = tvh_ok
+		pstate_of(self).login_cache['ts'] = int(time.time())
+		pstate_of(self).login_cache['ok'] = tvh_ok
 		# root() decides by 'reason' - without it the menu stayed completely empty
 		# (not even Settings) until this cache entry expired
-		_TVH_LOGIN_CACHE['reason'] = 'ok' if tvh_ok else 'unreachable'
-		_TVH_LOGIN_CACHE['last_error'] = tvh_err
+		pstate_of(self).login_cache['reason'] = 'ok' if tvh_ok else 'unreachable'
+		pstate_of(self).login_cache['last_error'] = tvh_err
 
 		# TVH-related background work only with a working connection
 		if tvh_ok:
@@ -308,14 +307,14 @@ class ConnectionMixin(object):
 		        interval elapsed (useful when the user never opens the plugin in the GUI
 		        and the HTTP handler isn't used either)
 		"""
-		if _WATCHDOG_STATE['started']:
+		if pstate_of(self).watchdog['started']:
 			return
 
 		def _tick():
 			try:
-				prev = _WATCHDOG_STATE.get('last_state')
+				prev = pstate_of(self).watchdog.get('last_state')
 				now_ok = self._check_tvh_silent(force=True)
-				_WATCHDOG_STATE['last_state'] = now_ok
+				pstate_of(self).watchdog['last_state'] = now_ok
 
 				if now_ok and prev is False:
 					# OFFLINE -> ONLINE transition
@@ -336,7 +335,7 @@ class ConnectionMixin(object):
 							# bouquet_settings_changed chains refresh_bouquet -> EPG,
 							# so the bouquet/EPG is renewed after TVH comes back online.
 							self._bouquet_gen.bouquet_settings_changed('watchdog_online', None)
-							with open(_BOUQUET_REFRESH_STAMP, 'w') as f:
+							with open(pstate_of(self).bouquet_refresh_stamp, 'w') as f:
 								f.write(str(int(time.time())))
 						except Exception:
 							pass
@@ -371,8 +370,8 @@ class ConnectionMixin(object):
 			t.callback.append(_tick)
 			# False = repeating timer (not singleshot)
 			t.start(_WATCHDOG_INTERVAL_MS, False)
-			_WATCHDOG_STATE['timer'] = t
-			_WATCHDOG_STATE['started'] = True
+			pstate_of(self).watchdog['timer'] = t
+			pstate_of(self).watchdog['started'] = True
 			try:
 				self.log_info('[Tvheadend] watchdog started '
 				      '(eTimer, interval=%d min)' % (_WATCHDOG_INTERVAL_MS // 60000))
@@ -382,7 +381,7 @@ class ConnectionMixin(object):
 			# fallback: daemon thread + Event.wait
 			import threading as _th
 			ev = _th.Event()
-			_WATCHDOG_STATE['stop_event'] = ev
+			pstate_of(self).watchdog['stop_event'] = ev
 			interval_sec = _WATCHDOG_INTERVAL_MS // 1000
 
 			def _loop():
@@ -392,8 +391,8 @@ class ConnectionMixin(object):
 			th = _th.Thread(target=_loop, name='TVHWatchdog')
 			th.daemon = True
 			th.start()
-			_WATCHDOG_STATE['timer'] = th
-			_WATCHDOG_STATE['started'] = True
+			pstate_of(self).watchdog['timer'] = th
+			pstate_of(self).watchdog['started'] = True
 
 
 	def _check_tvh_silent(self, force=False):
@@ -420,7 +419,7 @@ class ConnectionMixin(object):
 		the `start_recovery_on_fail` flag.
 		"""
 		now = int(time.time())
-		c = _TVH_LOGIN_CACHE
+		c = pstate_of(self).login_cache
 		if not force:
 			ttl = _TVH_LOGIN_CACHE_TTL_OK if c['ok'] else _TVH_LOGIN_CACHE_TTL_FAIL
 			if (now - c['ts']) < ttl:
@@ -438,7 +437,7 @@ class ConnectionMixin(object):
 		Returns True/False.
 		"""
 		now = int(time.time())
-		c = _TVH_LOGIN_CACHE
+		c = pstate_of(self).login_cache
 
 		if not self.tvh.is_configured():
 			c['ts'] = now
@@ -515,13 +514,13 @@ class ConnectionMixin(object):
 
 	def get_tvh_state(self):
 		"""Returns the tuple (ok, reason, last_error) for the higher-level logic."""
-		c = _TVH_LOGIN_CACHE
+		c = pstate_of(self).login_cache
 		return (c['ok'], c.get('reason'), c.get('last_error') or '')
 
 
 	def _invalidate_tvh_login_cache(self):
 		"""Forces a fresh check on the next _check_tvh_silent()."""
-		_TVH_LOGIN_CACHE['ts'] = 0
+		pstate_of(self).login_cache['ts'] = 0
 
 
 	def _maybe_start_fast_recovery_poll(self):
@@ -541,12 +540,12 @@ class ConnectionMixin(object):
 		import threading as _th
 		# atomic check-and-set instead of the vulnerable
 		# `if not running: ... running = True` combination
-		with _FAST_RECOVERY_LOCK:
-			if _FAST_RECOVERY_STATE.get('running'):
+		with pstate_of(self).fast_recovery_lock:
+			if pstate_of(self).fast_recovery.get('running'):
 				return  # already running
 			ev_stop = _th.Event()
-			_FAST_RECOVERY_STATE['stop_event'] = ev_stop
-			_FAST_RECOVERY_STATE['running'] = True
+			pstate_of(self).fast_recovery['stop_event'] = ev_stop
+			pstate_of(self).fast_recovery['running'] = True
 
 		def _poll_loop():
 			try:
@@ -576,8 +575,8 @@ class ConnectionMixin(object):
 			# reset the running flag under the lock, the same lock as the
 			# check-and-set in _maybe_start_fast_recovery_poll, so a
 			# following call sees running=False atomically
-			with _FAST_RECOVERY_LOCK:
-				_FAST_RECOVERY_STATE['running'] = False
+			with pstate_of(self).fast_recovery_lock:
+				pstate_of(self).fast_recovery['running'] = False
 			try:
 				self.log_info('[plugin.tvheadend] fast-recovery poll ended')
 			except Exception:
@@ -585,7 +584,7 @@ class ConnectionMixin(object):
 
 		t = _th.Thread(target=_poll_loop, name='TVHFastRecovery')
 		t.daemon = True
-		_FAST_RECOVERY_STATE['thread'] = t
+		pstate_of(self).fast_recovery['thread'] = t
 		t.start()
 
 

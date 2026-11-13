@@ -30,10 +30,11 @@ class BouquetDvbMixin(object):
 		plain/basic ("Both plain and digest"), otherwise the DVB chain fails to authenticate.
 		"""
 		base = "/etc/enigma2"
+		# only the bouquets of this configuration profile - another profile has
+		# another server and rewrites its own files
+		own_files = dict(self._own_bouquet_files())
 		try:
-			files = [f for f in os.listdir(base)
-			         if f.startswith('userbouquet.tvheadend_')
-			         and (f.endswith('.tv') or f.endswith('.radio'))]
+			files = [f for f in os.listdir(base) if f in own_files]
 		except Exception as e:
 			self._log("_rewrite_bouquets_to_dvb: cannot list %s: %s" % (base, e))
 			return
@@ -43,7 +44,7 @@ class BouquetDvbMixin(object):
 
 		total = 0
 		for fn in files:
-			channel_type = 'radio' if 'radio' in fn else 'tv'
+			channel_type = own_files[fn]
 			path = os.path.join(base, fn)
 
 			# direct URLs in order (non-separator channels), profile pass.

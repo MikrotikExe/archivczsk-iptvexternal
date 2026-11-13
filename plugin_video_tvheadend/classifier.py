@@ -1284,17 +1284,21 @@ def _dedup_dvr_entries(entries):
 	return list(by_key.values())
 
 
-# Classification cache (60s TTL - same as the DVR cache)
-_DVR_CLASSIFY_CACHE = {'ts': 0, 'data': None}
+# Classification cache (60s TTL - same as the DVR cache). The cache dict belongs to the
+# configuration profile (provider.pstate.dvr_classify_cache) - the recordings of two
+# servers must not share it.
+from ._common import _DVR_CLASSIFY_CACHE
 _DVR_CLASSIFY_TTL_SEC = 60
 
 
-def _invalidate_classify_cache():
-	_DVR_CLASSIFY_CACHE['ts'] = 0
-	_DVR_CLASSIFY_CACHE['data'] = None
+def _invalidate_classify_cache(cache=None):
+	if cache is None:
+		cache = _DVR_CLASSIFY_CACHE
+	cache['ts'] = 0
+	cache['data'] = None
 
 
-def _get_classified_dvr(entries):
+def _get_classified_dvr(entries, cache=None):
 	"""Returns a tuple with classified data for the menu rendering.
 
 	Args:
@@ -1313,7 +1317,7 @@ def _get_classified_dvr(entries):
 	Cache: 60s (the classification itself - the entries cache is handled by provider.py).
 	"""
 	now = int(time.time())
-	cached = _DVR_CLASSIFY_CACHE
+	cached = cache if cache is not None else _DVR_CLASSIFY_CACHE
 	if cached['data'] and (now - cached['ts']) < _DVR_CLASSIFY_TTL_SEC:
 		return cached['data']
 

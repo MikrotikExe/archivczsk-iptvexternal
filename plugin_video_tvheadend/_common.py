@@ -16,7 +16,7 @@ import time
 from datetime import datetime
 
 from tools_archivczsk.string_utils import strip_accents
-from ._paths import data_path
+from ._paths import data_path, get_data_dir
 
 
 # the plugin writes its images to /tmp/archivczsk_tvheadend_img (pointing at
@@ -78,11 +78,100 @@ _FAST_RECOVERY_INTERVAL_SEC = 10
 _FAST_RECOVERY_MAX_ATTEMPTS = 30   # 30 x 10s = 5 minutes
 
 
+# classification cache of the DVR recordings (filled by classifier._get_classified_dvr)
+_DVR_CLASSIFY_CACHE = {'ts': 0, 'data': None}
+
+# in-memory cache of the watched history file (used by _watched_history)
+_WATCHED_CACHE = {'stat': None, 'data': None}
+
+
+class ProfileState(object):
+	"""State and data files of one configuration profile of the addon.
+
+	ArchivCZSK can run the addon several times as configuration profiles (virtual
+	addons). The python modules are imported only once and shared by all of them,
+	so nothing that depends on the server may live in module level variables or
+	in fixed file names - every profile has its own instance of this class
+	(provider.pstate).
+
+	The main profile uses the original module level objects and the original data
+	directory, so nothing changes for it. A profile gets its own objects and the data
+	directory assigned to it by ArchivCZSK.
+	"""
+
+	def __init__(self, cp=None):
+		profile_info = None
+		try:
+			if cp is not None:
+				profile_info = cp.get_profile_info()
+		except Exception:
+			profile_info = None
+
+		self.profile_id = profile_info[0] if profile_info else None
+
+		if self.profile_id is None:
+			self.data_dir = get_data_dir()
+			self.login_cache = _TVH_LOGIN_CACHE
+			self.watchdog = _WATCHDOG_STATE
+			self.fast_recovery = _FAST_RECOVERY_STATE
+			self.fast_recovery_lock = _FAST_RECOVERY_LOCK
+			self.dvr_cache = _DVR_CACHE
+			self.dvr_classify_cache = _DVR_CLASSIFY_CACHE
+			self.watched_cache = _WATCHED_CACHE
+		else:
+			self.data_dir = self._profile_data_dir(cp)
+			self.login_cache = {'ts': 0, 'ok': False, 'reason': None, 'last_error': ''}
+			self.watchdog = {'timer': None, 'last_state': None, 'started': False}
+			self.fast_recovery = {'running': False, 'thread': None}
+			self.fast_recovery_lock = _threading_for_state.Lock()
+			self.dvr_cache = _ExpiringLRUCache(1, default_timeout=600)
+			self.dvr_classify_cache = {'ts': 0, 'data': None}
+			self.watched_cache = {'stat': None, 'data': None}
+
+		# cached images are named by the image id of the server, so every profile needs its own directory
+		self.img_cache_dir = _POSTER_CACHE_DIR if self.profile_id is None else (_POSTER_CACHE_DIR + '_' + self.profile_id)
+		self.poster_clean_stamp = self.data_path("tvh_poster_clean.stamp")
+		self.bouquet_refresh_stamp = self.data_path("tvh_bouquet_refresh.stamp")
+		self.export_trigger_stamp = self.data_path("tvh_exports_trigger.stamp")
+		self.picon_stamp = self.data_path("tvh_picon.stamp")
+		self.picon_copy_stamp = self.data_path("tvh_picon_copy.stamp")
+		self.watched_history_path = self.data_path("watched_history.json")
+
+	def _profile_data_dir(self, cp):
+		path = getattr(cp, 'data_dir', None)
+		if not path or path == '/tmp':
+			path = get_data_dir() + '_' + self.profile_id
+		try:
+			if not os.path.isdir(path):
+				os.makedirs(path)
+		except Exception:
+			pass
+		return path
+
+	def data_path(self, name):
+		return os.path.join(self.data_dir, name)
+
+
+_MAIN_STATE = None
+
+def pstate_of(cp):
+	"""Returns the profile state of the content provider (the main profile state when
+	there is none)."""
+	st = getattr(cp, 'pstate', None)
+	if st is not None:
+		return st
+
+	global _MAIN_STATE
+	if _MAIN_STATE is None:
+		_MAIN_STATE = ProfileState()
+	return _MAIN_STATE
+
+
 # --------------------------------------------------------------------------
 # Helper functions
 # --------------------------------------------------------------------------
 
-def _maybe_cleanup_poster_cache():
+def _maybe_cleanup_poster_cache(pst=None):
 	"""Cleans the old poster cache - at most once per _POSTER_TTL_DAYS days.
 
 	Rules:
@@ -91,6 +180,9 @@ def _maybe_cleanup_poster_cache():
 	    - skips files fresher than the TTL
 	    - skips '.tmp' downloads in progress, so a running picon worker isn't broken
 	"""
+	pst = pst or pstate_of(None)
+	_POSTER_CACHE_DIR = pst.img_cache_dir
+	_POSTER_CLEAN_STAMP = pst.poster_clean_stamp
 	try:
 		if not os.path.isdir(_POSTER_CACHE_DIR):
 			return
@@ -132,9 +224,11 @@ def _get_dvr_finished_cached(tvh):
 	_DVR_CACHE = 10 min). After expiry the next opening loads a fresh DVR
 	including new recordings. An empty result isn't cached (so it is retried
 	until the prefetch finishes)."""
+	# every profile has its own cache - the recordings come from a different server
+	dvr_cache = pstate_of(getattr(tvh, 'cp', None)).dvr_cache
 	try:
-		if _DVR_CACHE is not None:
-			cached = _DVR_CACHE.get('dvr')
+		if dvr_cache is not None:
+			cached = dvr_cache.get('dvr')
 			if cached:
 				return cached
 	except Exception:
@@ -144,8 +238,8 @@ def _get_dvr_finished_cached(tvh):
 	except Exception:
 		return []
 	try:
-		if _DVR_CACHE is not None and result:
-			_DVR_CACHE.put('dvr', result)
+		if dvr_cache is not None and result:
+			dvr_cache.put('dvr', result)
 	except Exception:
 		pass
 	return result or []

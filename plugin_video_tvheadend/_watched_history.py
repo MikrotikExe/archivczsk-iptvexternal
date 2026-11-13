@@ -14,7 +14,7 @@ from __future__ import absolute_import, unicode_literals, print_function
 import os
 import time
 
-from ._paths import data_path
+from ._common import pstate_of
 
 # Persistent JSON storage of the "recently watched" history with resume position
 # + duration tracking.
@@ -38,7 +38,8 @@ from ._paths import data_path
 # needed.
 #
 # Limit: the 50 newest entries (FIFO discard). The state survives an E2 restart.
-_WATCHED_HISTORY_PATH = data_path("watched_history.json")
+# The file (watched_history.json) and its in-memory cache belong to the configuration
+# profile - all functions take the profile state (provider.pstate) as the last argument.
 _WATCHED_HISTORY_MAX = 50
 
 # thresholds:
@@ -56,11 +57,13 @@ _WATCHED_AUTO_CLEAR_DEFAULT_PCT = 95
 # which is noticeable on a weak box.
 # The cache is invalidated by the mtime + size of the file, so a change made by
 # another process still shows up.
-_CACHE = {'stat': None, 'data': None}
 
 
-def _load_watched_history():
+def _load_watched_history(pst=None):
 	"""Loads the watched history JSON. Returns an empty dict on error."""
+	pst = pst or pstate_of(None)
+	_WATCHED_HISTORY_PATH = pst.watched_history_path
+	_CACHE = pst.watched_cache
 	try:
 		import json
 		try:
@@ -83,9 +86,12 @@ def _load_watched_history():
 		return {}
 
 
-def _save_watched_history(history):
+def _save_watched_history(history, pst=None):
 	"""Atomic write of the watched history JSON. Silent fail (the TVH plugin must
 	not report errors of the tracking - it is a side feature)."""
+	pst = pst or pstate_of(None)
+	_WATCHED_HISTORY_PATH = pst.watched_history_path
+	_CACHE = pst.watched_cache
 	try:
 		import json
 		tmp = _WATCHED_HISTORY_PATH + '.tmp'
@@ -111,7 +117,7 @@ def _save_watched_history(history):
 		_CACHE['data'] = None
 
 
-def _track_watched(entry):
+def _track_watched(entry, pst=None):
 	"""Writes the DVR entry into the watched history. Called from play_dvr() on
 	every opening of a recording.
 
@@ -124,7 +130,7 @@ def _track_watched(entry):
 	if not uuid:
 		return
 	try:
-		history = _load_watched_history()
+		history = _load_watched_history(pst)
 		# forward-compatible: keep the existing position/duration if any
 		existing = history.get(uuid, {}) if isinstance(history.get(uuid), dict) else {}
 		history[uuid] = {
@@ -144,12 +150,12 @@ def _track_watched(entry):
 			                      key=lambda kv: kv[1].get('ts', 0),
 			                      reverse=True)
 			history = dict(sorted_items[:_WATCHED_HISTORY_MAX])
-		_save_watched_history(history)
+		_save_watched_history(history, pst)
 	except Exception:
 		pass
 
 
-def _get_watched_position(uuid):
+def _get_watched_position(uuid, pst=None):
 	"""Returns (position, duration) for the entry, or (None, None) when the entry
 	isn't in the history or has no recorded position. Position and duration are
 	in seconds (int) or None.
@@ -157,7 +163,7 @@ def _get_watched_position(uuid):
 	if not uuid:
 		return (None, None)
 	try:
-		history = _load_watched_history()
+		history = _load_watched_history(pst)
 		rec = history.get(uuid)
 		if not isinstance(rec, dict):
 			return (None, None)
@@ -166,7 +172,7 @@ def _get_watched_position(uuid):
 		return (None, None)
 
 
-def _set_watched_position(entry, position, duration):
+def _set_watched_position(entry, position, duration, pst=None):
 	"""Writes the resume position for the entry. Called from the stats() handler
 	on the end/next playback event.
 
@@ -187,7 +193,7 @@ def _set_watched_position(entry, position, duration):
 	except (TypeError, ValueError):
 		return
 	try:
-		history = _load_watched_history()
+		history = _load_watched_history(pst)
 		rec = history.get(uuid)
 		if not isinstance(rec, dict):
 			# the entry wasn't in the history - create a minimal record so the next
@@ -210,12 +216,12 @@ def _set_watched_position(entry, position, duration):
 		rec['duration'] = dur if dur > 0 else rec.get('duration')
 		# update the timestamp so the entry surfaces in recently_watched
 		rec['ts'] = int(time.time())
-		_save_watched_history(history)
+		_save_watched_history(history, pst)
 	except Exception:
 		pass
 
 
-def _is_fully_watched(uuid):
+def _is_fully_watched(uuid, pst=None):
 	"""Returns True when the entry has a position or duration indicating it was
 	watched above the _WATCHED_MARK_PCT (default 80 %) threshold - used for the
 	star marker in the listing.
@@ -226,7 +232,7 @@ def _is_fully_watched(uuid):
 	if not uuid:
 		return False
 	try:
-		history = _load_watched_history()
+		history = _load_watched_history(pst)
 		rec = history.get(uuid)
 		if not isinstance(rec, dict):
 			return False

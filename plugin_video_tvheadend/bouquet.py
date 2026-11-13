@@ -5,10 +5,6 @@ import re
 import time
 
 from tools_archivczsk.generator.bouquet_xmlepg import BouquetXmlEpgGenerator, BouquetGenerator
-# the framework calls download_picons via the parent class
-# (BouquetGeneratorTemplate.download_picons), not via the child (BouquetGenerator),
-# so the patch must be applied to the parent.
-from tools_archivczsk.generator.bouquet import BouquetGeneratorTemplate
 
 from tools_archivczsk.string_utils import strip_accents
 
@@ -18,6 +14,7 @@ from ._bouquet_radio import BouquetRadioMixin
 from ._bouquet_dvb import BouquetDvbMixin
 from ._bouquet_picons import BouquetPiconsMixin
 from ._bouquet_sids import StableSidMap
+from ._common import pstate_of
 
 
 # Masking of credentials in URLs before writing to the log. Used wherever
@@ -34,37 +31,6 @@ def _mask_credentials(url):
 		return _CREDS_IN_URL.sub(lambda m: m.group('scheme') + '***@', str(url))
 	except Exception:
 		return '***'
-
-
-# The framework BouquetGeneratorTemplate.download_picons() calls
-# s.get(url) with a URL in the form http://user:pass@host/path - Python requests
-# IGNORES inline credentials (CVE-2023-32681) -> 401 for everything. That's why
-# the framework download_picons is monkey-patched.
-#
-# The patch is a NO-OP: a separate download loop in the framework thread ran
-# IN PARALLEL with _remap_picons_to_bouquet (see _bouquet_picons.py) and both
-# downloaded the same files. The only path is _remap_picons_to_bouquet: it has
-# the exact names from the userbouquet, a source index (logo change = download
-# again) and runs only after the generation finished, when the files are on disk.
-def _install_picon_download_patch(cp):
-	"""Monkey-patches the framework BouquetGeneratorTemplate.download_picons to a no-op
-	(idempotent, once per session). Picons are downloaded by _remap_picons_to_bouquet."""
-	BGT = BouquetGeneratorTemplate
-	if getattr(BGT, '_tvh_dp_patched', False):
-		return
-
-	_cp_ref = cp
-
-	def _patched_dp(picons):
-		try:
-			_cp_ref.log_debug('[Tvheadend.picons] framework download_picons (%d) '
-			                  'skipped — handled by _remap_picons_to_bouquet'
-			                  % (len(picons) if picons else 0))
-		except Exception:
-			pass
-
-	BGT.download_picons = staticmethod(_patched_dp)
-	BGT._tvh_dp_patched = True
 
 
 class _TvhBouquetGenerator(BouquetGenerator):
@@ -95,14 +61,14 @@ class _TvhBouquetGenerator(BouquetGenerator):
 				pass
 			self.player_name = '2'
 
-		# install the picon download patch (idempotent, runs once)
-		try:
-			_install_picon_download_patch(bxeg.cp)
-		except Exception as _e:
-			try:
-				bxeg.cp.log_error('[Tvheadend.picons] patch install failed: %s' % _e)
-			except Exception:
-				pass
+		# The framework picon download can't be used here: it calls s.get(url) with
+		# a URL in the form http://user:pass@host/path and python requests ignores
+		# inline credentials -> 401 for everything. Picons are downloaded by
+		# _remap_picons_to_bouquet (see _bouquet_picons.py), which has the exact names
+		# from the userbouquet and a source index. So the framework download is
+		# switched off for THIS generator only - the framework method itself must stay
+		# untouched, because it is shared with all other addons.
+		self.enable_picons = False
 
 		# Custom name override from the user settings - replaces the framework default
 		# "bxeg.name + ' ' + channel_type" when set.
@@ -166,7 +132,7 @@ class TvheadendBouquetXmlEpgGenerator(BouquetCommonMixin, BouquetTagsMixin, Bouq
 		# Created here (not lazily), because load_channel_list runs from two
 		# threads at once and two simultaneous initialisations would create two maps.
 		try:
-			self._sid_map = StableSidMap(log=self._log)
+			self._sid_map = StableSidMap(path=pstate_of(self.cp).data_path('bouquet_sids.json'), log=self._log)
 		except Exception as e:
 			self._sid_map = None
 			try:

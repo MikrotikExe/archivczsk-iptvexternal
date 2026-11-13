@@ -200,7 +200,7 @@ class DvrMixin(object):
 					             info_labels={'title': self._("Open settings")})
 			return
 
-		history = _load_watched_history()
+		history = _load_watched_history(self.pstate)
 		if not history:
 			self.add_dir(
 				self._("History is empty — start watching something."),
@@ -471,7 +471,7 @@ class DvrMixin(object):
 
 		try:
 			by_top, by_subcat, _counts, series_by_canonical, series_subcat_titles \
-				= _get_classified_dvr(self._dvr_entries())
+				= _get_classified_dvr(self._dvr_entries(), self.pstate.dvr_classify_cache)
 		except Exception:
 			if self._add_connlimit_notice():
 				return
@@ -535,7 +535,7 @@ class DvrMixin(object):
 			return
 
 		try:
-			_by_top, by_subcat, _, _, _ = _get_classified_dvr(self._dvr_entries())
+			_by_top, by_subcat, _, _, _ = _get_classified_dvr(self._dvr_entries(), self.pstate.dvr_classify_cache)
 		except Exception:
 			self.add_dir(self._("⟳ Failed to load — tap to retry"),
 			             cmd=self.action_retry_tvh_root,
@@ -559,7 +559,7 @@ class DvrMixin(object):
 			return
 
 		try:
-			_by_top, by_subcat, _, _, _ = _get_classified_dvr(self._dvr_entries())
+			_by_top, by_subcat, _, _, _ = _get_classified_dvr(self._dvr_entries(), self.pstate.dvr_classify_cache)
 		except Exception:
 			self.add_dir(self._("⟳ Failed to load — tap to retry"),
 			             cmd=self.action_retry_tvh_root,
@@ -581,7 +581,7 @@ class DvrMixin(object):
 
 		try:
 			_, _, _, series_by_canonical, series_subcat_titles \
-				= _get_classified_dvr(self._dvr_entries())
+				= _get_classified_dvr(self._dvr_entries(), self.pstate.dvr_classify_cache)
 		except Exception:
 			self.add_dir(self._("⟳ Failed to load — tap to retry"),
 			             cmd=self.action_retry_tvh_root,
@@ -622,7 +622,7 @@ class DvrMixin(object):
 			return
 
 		try:
-			_, _, _, series_by_canonical, _ = _get_classified_dvr(self._dvr_entries())
+			_, _, _, series_by_canonical, _ = _get_classified_dvr(self._dvr_entries(), self.pstate.dvr_classify_cache)
 		except Exception:
 			self.add_dir(self._("⟳ Failed to load — tap to retry"),
 			             cmd=self.action_retry_tvh_root,
@@ -646,13 +646,13 @@ class DvrMixin(object):
 		listings. Diacritics-safe ASCII, without Unicode glyph dependencies.
 		"""
 		try:
-			if _is_fully_watched(uuid):
+			if _is_fully_watched(uuid, self.pstate):
 				label = label + ' *'
 		except Exception:
 			pass
 		if show_resume:
 			try:
-				pos, _dur = _get_watched_position(uuid)
+				pos, _dur = _get_watched_position(uuid, self.pstate)
 				if pos and pos >= 30:  # below 30 s there is no point showing it
 					mins = int(pos) // 60
 					secs = int(pos) % 60
@@ -725,7 +725,7 @@ class DvrMixin(object):
 
 		# track the opening in the watched history (root menu shortcut)
 		try:
-			_track_watched(entry)
+			_track_watched(entry, self.pstate)
 		except Exception:
 			pass
 
@@ -753,7 +753,7 @@ class DvrMixin(object):
 
 		if save_resume:
 			try:
-				pos, _dur = _get_watched_position(entry.get('uuid'))
+				pos, _dur = _get_watched_position(entry.get('uuid'), self.pstate)
 				if pos and pos >= 30:
 					settings['resume_time_sec'] = int(pos)
 			except Exception:
