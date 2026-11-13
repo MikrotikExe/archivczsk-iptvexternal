@@ -3,5 +3,5 @@
 <addon id="plugin.video.e2m3u2bouquet" name="E2m3u2bouquet" version="1.2" hash="65aae597e5f7ff20d558c22f59f26f74" rhash="a14382cc4c9ea7f1e9237b0509f06e90" />
 <addon id="plugin.video.oktagontv" name="OKTAGON.tv" version="1.1" hash="a672204336974e0c6137d2bd4e524de8" rhash="38dd4182f6aea89883786935117679b6" />
 <addon id="plugin.video.playlive" name="PlayLive.net" version="1.1" hash="a3c4ea4f936a6f67eed574ceea4a71e1" rhash="cd3e9f363c523b993d3e680f1e9412a9" />
-<addon id="plugin.video.tvheadend" name="Tvheadend" version="1.2" hash="02f7a7c056f69eb6193fe50ea9cbc4d6" rhash="566da782d71604553c7d6b0c29b7a115" />
+<addon id="plugin.video.tvheadend" name="Tvheadend" version="1.3" hash="f86634b63c6c2e25570b70eaea7e10c5" rhash="0f72a9eba3494a86edf5bb2bc10efbfb" />
 </addons>
