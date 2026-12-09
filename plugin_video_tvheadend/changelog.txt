@@ -1,4 +1,12 @@
 Tvheadend plugin pre archivCZSK
+Verzia 1.4 (09.12.2026)
+================================================================
+- nový spôsob voľby prehrávača pre userbouquet ako v ostatných doplnkoch (ArchivCZSK 4.0):
+  ponúkajú sa len prehrávače dostupné na prijímači, pribudol ExteplayerService
+- predvolený prehrávač sa riadi globálnym nastavením prehrávača v ArchivCZSK
+- uložená voľba DVB sa po aktualizácii zachová
+- vyžaduje ArchivCZSK 4.0.0 alebo novší
+
 Verzia 1.3 (13.11.2026)
 ================================================================
 - podpora profilov ArchivCZSK: druhý Tvheadend server sa dá pridať ako nový profil

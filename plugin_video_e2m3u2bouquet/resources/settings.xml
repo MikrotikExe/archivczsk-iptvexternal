@@ -53,8 +53,10 @@
 		<setting label="Enrich M3U channels using TVH API (only for TVH-hosted M3U)"
 				 id="m3u_enrich_from_tvh" type="bool" default="true"/>
 
-		<setting label="Player used for userbouquet" id="player_name" type="enum"
-				 lvalues="Default|gstplayer|exteplayer3|DVB (OE>=2.5)" default="0"/>
+		<!-- player of the "player" type (ArchivCZSK >= 4.0, same as the other addons) -->
+		<setting label="Player used for userbouquet" id="player_name" type="player"/>
+		<!-- set after the one-time conversion of the old player list (see _player.py) -->
+		<setting label="player_name_v4" id="player_name_v4" type="bool" default="false" visible="false"/>
 
 	</category>
 

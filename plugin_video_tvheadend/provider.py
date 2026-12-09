@@ -47,6 +47,7 @@ except Exception:
 
 from ._watched_history import _load_watched_history
 from ._common import _get_dvr_finished_cached, ProfileState
+from ._player import migrate_player_name, dvb_player_selected
 
 
 from .classifier import (
@@ -84,6 +85,8 @@ class TvheadendContentProvider(DiagnosticsMixin, LiveMixin, ActionsMixin, DvrMix
 		CommonContentProvider.__init__(self, *args, **kwargs)
 		# state and data files of this configuration profile (see ProfileState)
 		self.pstate = ProfileState(self)
+		# ArchivCZSK 4.0 player list - one-time conversion of the old DVB value (see _player.py)
+		migrate_player_name(self)
 		self.tvh = Tvheadend(self)
 		self._bouquet_gen = None
 		# flag for a forced EPG injection once per plugin run. After a GUI /
@@ -133,12 +136,9 @@ class TvheadendContentProvider(DiagnosticsMixin, LiveMixin, ActionsMixin, DvrMix
 		}
 
 	def _dvb_player_selected(self):
-		"""True when "DVB (OE>=2.5)" is selected as the userbouquet player (3, legacy 4) -
-		live channels started from the addon menu then use the native DVB player too."""
-		try:
-			return str(self.get_setting('player_name')).strip() in ('3', '4')
-		except Exception:
-			return False
+		"""True when DVB is selected as the userbouquet player ("4") - live channels started
+		from the addon menu then use the native DVB player too."""
+		return dvb_player_selected(self)
 
 	# ------------------------------------------------------------------
 	# root() - main menu

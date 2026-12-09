@@ -50,7 +50,8 @@
 		<setting label="For how many days to keep Enigma2 EPG history"
 				 id="xmlepg_days" type="enum" lvalues="1|2|3|4|5|6|7|14" default="7"/>
 
-		<!-- 4th option "DVB (OE>=2.5)" (index 3) = native DVB player.
+		<!-- Player of the "player" type (ArchivCZSK >= 4.0, same as the other addons): offers
+		     only players available on the receiver. Value "4" = DVB = native DVB player.
 		     The userbouquet channels are written as service refs of type 1
 		     (eServiceFactoryDVB) with the direct TVH stream URL instead of
 		     the Playlive proxy -> HW demux, lower latency, native DVB subtitles.
@@ -60,8 +61,9 @@
 		     With DVB selected, live channels started from the addon menu are played via
 		     the native DVB player too (DVB subtitles). Recordings, and live channels with
 		     other options, use the framework "Use player" setting. -->
-		<setting label="Player for userbouquet (DVB also in the addon)" id="player_name" type="enum"
-				 lvalues="Default|gstplayer|exteplayer3|DVB (OE&gt;=2.5)" default="0"/>
+		<setting label="Player for userbouquet (DVB also in the addon)" id="player_name" type="player"/>
+		<!-- set after the one-time conversion of the old player list (see _player.py) -->
+		<setting label="player_name_v4" id="player_name_v4" type="bool" default="false" visible="false"/>
 	</category>
 
 	<category label="Archive">

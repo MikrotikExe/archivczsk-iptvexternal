@@ -19,6 +19,7 @@ from .m3u_manager import M3URefreshManager
 from .m3u_bouquet import M3U_BOUQUET_PREFIX, DEFAULT_BOUQUET_DIR, DEFAULT_PICON_DIR
 from .m3u_provider import mask_url
 from ._paths import data_path
+from ._player import migrate_player_name
 
 try:
 	from urllib.parse import urlparse
@@ -26,15 +27,16 @@ except ImportError:
 	from urlparse import urlparse
 
 
-# Plugin player_name enum (0-3) -> Enigma2 service_type.
-# The plugin setting is an antik-style enum (`player_name`); m3u_manager.py works
-# with a service_type string internally, so the provider converts it.
-_PLAYER_NAME_TO_SERVICE_TYPE = {
-	'0': '4097',  # Default (servicemp3 / default Enigma2 player)
-	'1': '5001',  # gstplayer
-	'2': '5002',  # exteplayer3
-	'3': '1',     # DVB (OE >= 2.5)
-}
+# player_name is a setting of the ArchivCZSK "player" type (values of the core: "0" default
+# = global player setting, "1" gstplayer, "2" exteplayer3, "3" DMM, "4" DVB, "5003"
+# ExteplayerService). m3u_manager.py works with a service_type string, so the provider
+# converts it with the function of the core - the same as the bouquets of the other addons.
+def _player_name_to_service_type(pn):
+	try:
+		from Plugins.Extensions.archivCZSK.engine.player.info import auto_used_player2stype
+		return str(auto_used_player2stype(str(pn)))
+	except Exception:
+		return {'1': '5001', '2': '5002', '3': '8193', '4': '1'}.get(str(pn), '4097')
 
 # Settings whose change regenerates the bouquet (see
 # _maybe_init_m3u_manager / _on_bouquet_settings_changed)
@@ -114,6 +116,8 @@ class E2M3U2BouquetContentProvider(CommonContentProvider):
 
 	def __init__(self):
 		CommonContentProvider.__init__(self, name=self.name)
+		# ArchivCZSK 4.0 player list - one-time conversion of the old DVB value (see _player.py)
+		migrate_player_name(self)
 		self._m3u_manager = None
 		self._m3u_lock = threading.Lock()
 
@@ -452,11 +456,12 @@ class E2M3U2BouquetContentProvider(CommonContentProvider):
 				def _settings_get(key, default=None):
 					try:
 						# mapping: m3u_manager expects 'm3u_service_type' as a string
-						# ('1'/'4097'/'5001'/'5002'), the plugin setting is the antik-style
-						# 'player_name' enum (0-3).
+						# ('1'/'4097'/'5001'/'5002'/...), the plugin setting is the
+						# ArchivCZSK 'player' type
 						if key == 'm3u_service_type':
+							migrate_player_name(self)
 							pn = self.get_setting('player_name') or '0'
-							return _PLAYER_NAME_TO_SERVICE_TYPE.get(str(pn), '4097')
+							return _player_name_to_service_type(pn)
 						# m3u_manager.is_enabled() reads 'enable_m3u_source' (legacy key from
 						# the TVH plugin); in e2m3u2bouquet the antik-style key is
 						# 'enable_userbouquet'.

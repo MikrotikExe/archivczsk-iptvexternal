@@ -5,6 +5,7 @@ import re
 import time
 
 from tools_archivczsk.generator.bouquet_xmlepg import BouquetXmlEpgGenerator, BouquetGenerator
+from ._player import DVB_PLAYER, dvb_player_selected
 
 from tools_archivczsk.string_utils import strip_accents
 
@@ -45,13 +46,13 @@ class _TvhBouquetGenerator(BouquetGenerator):
 		# The framework parent creates the prefix, default name, namespace, TID, etc.
 		BouquetGenerator.__init__(self, bxeg, channel_type)
 
-		# player_name="3" (or legacy "4") = "DVB (OE>=2.5)".
-		# The framework doesn't know our DVB index reliably (its 3=DMM/8193), so
-		# for the generation it gets the safe exteplayer3 base (5002) - this creates
-		# clean lines with proxy URLs. The real rewrite to type 1 + direct
-		# TVH URL is done by refresh_bouquet -> _rewrite_bouquets_to_dvb (triggered
-		# by the saved player_name=3/4 value, not by this local one).
-		if str(self.player_name) in ('3', '4'):
+		# player_name="4" = DVB. For the generation the framework gets the safe
+		# exteplayer3 base (5002) - this creates clean lines with proxy URLs. The real
+		# rewrite to type 1 + direct TVH URL is done by refresh_bouquet ->
+		# _rewrite_bouquets_to_dvb (triggered by the saved player_name=4 value, not by
+		# this local one). Other values (incl. "3" = DMM, "5003" = ExteplayerService)
+		# go to the framework unchanged.
+		if str(self.player_name) == DVB_PLAYER:
 			try:
 				bxeg.cp.log_info('[Tvheadend.bouquet] player_name="%s" (DVB) - '
 				                 'framework base = exteplayer3, refs will be rewritten '
@@ -489,11 +490,11 @@ class TvheadendBouquetXmlEpgGenerator(BouquetCommonMixin, BouquetTagsMixin, Bouq
 			except Exception as e:
 				self._log("refresh_bouquet: _fix_radio_bouquet_filenames raised: %s" % e)
 
-			# when the "DVB (OE>=2.5)" player is selected (player_name=3,
-			# or legacy 4), rewrite the service refs (type 1 + direct TVH URL)
+			# when the DVB player is selected (player_name=4), rewrite the
+			# service refs (type 1 + direct TVH URL)
 			# BEFORE the picon remap, so the picon names (1_0_1_...) match.
 			try:
-				if str(self.get_setting('player_name')) in ('3', '4'):
+				if dvb_player_selected(self.cp):
 					self._rewrite_bouquets_to_dvb()
 			except Exception as e:
 				self._log("refresh_bouquet: _rewrite_bouquets_to_dvb raised: %s" % e)
