@@ -62,6 +62,18 @@ Tivio / Streamonline platform:
 - Runs on Python 2 and 3 (older images)
 - Localisation: 🇸🇰 Slovak, 🇨🇿 Czech, 🇬🇧 English
 
+### ♠️ plugin.video.wpt — World Poker Tour
+
+Client for [worldpokertour.tv](https://www.worldpokertour.tv/) (OTTera platform):
+
+- Live channel with the current programme and a TV programme listing
+- Video archive in the same rows the web shows (seasons, series, specials),
+  with paging
+- Search
+- Playback via HLS proxy with quality selection (streams are without DRM)
+- No login needed
+- Localisation: 🇸🇰 Slovak, 🇨🇿 Czech, 🇬🇧 English
+
 ### 🎟️ plugin.video.playlive — PlayLive.net
 
 Client for [PlayLive.net](https://playlive.net/) — live and VOD pay-per-view

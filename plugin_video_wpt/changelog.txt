@@ -1,0 +1,2 @@
+1.0: 13.12.2026
+- prvá verzia: živý kanál s programom, videoarchív podľa radov z webu, vyhľadávanie

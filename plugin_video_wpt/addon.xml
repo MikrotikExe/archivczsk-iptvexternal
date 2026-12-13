@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<addon id="plugin.video.wpt" name="World Poker Tour" version="1.0">
+	<requires>
+		<import addon="enigma2.archivczsk" version="4.0.0"/>
+		<import addon="tools.archivczsk" version="3.30" />
+	</requires>
+	<extension point="archivczsk.addon.video"/>
+	<extension point="archivczsk.addon.metadata">
+		<description>Plugin for playing the live channel and video archive from worldpokertour.tv</description>
+		<description lang="sk">Doplnok pre prehrávanie živého kanála a videoarchívu z worldpokertour.tv</description>
+		<description lang="cs">Doplněk pro přehrávání živého kanálu a videoarchivu z worldpokertour.tv</description>
+	</extension>
+</addon>

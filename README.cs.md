@@ -62,6 +62,18 @@ platformě Tivio / Streamonline:
 - Běží na Pythonu 2 i 3 (starší image)
 - Lokalizace: 🇸🇰 slovenština, 🇨🇿 čeština, 🇬🇧 angličtina
 
+### ♠️ plugin.video.wpt — World Poker Tour
+
+Klient pro [worldpokertour.tv](https://www.worldpokertour.tv/) (platforma OTTera):
+
+- Živý kanál s právě běžícím pořadem a TV programem
+- Videoarchiv ve stejných řadách jako na webu (sezóny, série, speciály),
+  se stránkováním
+- Vyhledávání
+- Přehrávání přes HLS proxy s výběrem kvality (streamy jsou bez DRM)
+- Bez přihlášení
+- Lokalizace: 🇸🇰 slovenština, 🇨🇿 čeština, 🇬🇧 angličtina
+
 ### 🎟️ plugin.video.playlive — PlayLive.net
 
 Klient pro [PlayLive.net](https://playlive.net/) — živé a VOD přenosy
