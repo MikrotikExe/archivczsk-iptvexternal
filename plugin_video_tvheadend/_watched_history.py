@@ -11,6 +11,7 @@ Compatibility: Python 2.7 + Python 3.x
 
 from __future__ import absolute_import, unicode_literals, print_function
 
+import io
 import os
 import time
 
@@ -75,7 +76,7 @@ def _load_watched_history(pst=None):
 			return {}
 		if _CACHE['stat'] == sig and isinstance(_CACHE['data'], dict):
 			return _CACHE['data']
-		with open(_WATCHED_HISTORY_PATH, 'r') as f:
+		with io.open(_WATCHED_HISTORY_PATH, 'r', encoding='utf-8') as f:
 			data = json.load(f)
 		if not isinstance(data, dict):
 			return {}
@@ -95,8 +96,13 @@ def _save_watched_history(history, pst=None):
 	try:
 		import json
 		tmp = _WATCHED_HISTORY_PATH + '.tmp'
-		with open(tmp, 'w') as f:
-			json.dump(history, f, ensure_ascii=False)
+		# the text is encoded explicitly - on Python 2 a plain file write fails on titles
+		# with diacritics and the record would silently not be saved
+		data = json.dumps(history, ensure_ascii=False)
+		if isinstance(data, bytes):
+			data = data.decode('utf-8')
+		with io.open(tmp, 'w', encoding='utf-8') as f:
+			f.write(data)
 		if hasattr(os, 'replace'):
 			os.replace(tmp, _WATCHED_HISTORY_PATH)
 		else:

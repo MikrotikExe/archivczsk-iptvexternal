@@ -1,4 +1,9 @@
 Tvheadend plugin pre archivCZSK
+Verzia 1.5 (19.12.2026)
+================================================================
+- staršie prijímače (Python 2.7): história sledovania nahrávok sa neukladala pri názvoch
+  s diakritikou, takže sa nepamätala pozícia prehrávania ani označenie pozretých nahrávok
+
 Verzia 1.4 (09.12.2026)
 ================================================================
 - nový spôsob voľby prehrávača pre userbouquet ako v ostatných doplnkoch (ArchivCZSK 4.0):
