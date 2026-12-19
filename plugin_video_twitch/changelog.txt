@@ -1,0 +1,6 @@
+1.0 - 19.12.2026
+- prvá verzia: živé streamy (všetky, slovenské a české, podľa kategórií), kanály so záznamami vysielaní a klipmi,
+  vyhľadávanie kanálov, kategórií a streamov, obľúbené kanály uložené v doplnku
+- výber kvality až po zdrojovú, voliteľný stream len so zvukom; funguje aj bez prihlásenia
+- voliteľné prihlásenie kódom cez twitch.tv/activate (bez hesla v prijímači): sledované kanály z účtu
+  a prehrávanie videí len pre predplatiteľov kanála

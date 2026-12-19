@@ -62,6 +62,18 @@ platforme Tivio / Streamonline:
 - Beží na Pythone 2 aj 3 (staršie image)
 - Lokalizácia: 🇸🇰 slovenčina, 🇨🇿 čeština, 🇬🇧 angličtina
 
+### 🎮 plugin.video.twitch — Twitch
+
+Klient pre [twitch.tv](https://www.twitch.tv/):
+
+- Živé streamy: všetky, slovenské a české, alebo podľa kategórií
+- Kanály so záznamami vysielaní a klipmi
+- Vyhľadávanie kanálov, kategórií a streamov
+- Obľúbené kanály uložené v doplnku
+- Voliteľné prihlásenie kódom (twitch.tv/activate): sledované kanály z účtu a videá len pre predplatiteľov kanála
+- Výber kvality až po zdrojovú, voliteľný stream len so zvukom (streamy sú bez DRM)
+- Lokalizácia: 🇸🇰 slovenčina, 🇨🇿 čeština, 🇬🇧 angličtina
+
 ### ♠️ plugin.video.wpt — World Poker Tour
 
 Klient pre [worldpokertour.tv](https://www.worldpokertour.tv/) (platforma OTTera):

@@ -1,0 +1,174 @@
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: plugin_video_twitch\n"
+"Language: sk\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgid "Failed to load data from twitch.tv."
+msgstr "Nepodarilo sa načítať dáta z twitch.tv."
+
+msgid "Favourite channels"
+msgstr "Obľúbené kanály"
+
+msgid "Live streams"
+msgstr "Živé streamy"
+
+msgid "Slovak and Czech streams"
+msgstr "Slovenské a české streamy"
+
+msgid "Categories"
+msgstr "Kategórie"
+
+msgid "Nobody is streaming here right now."
+msgstr "Práve tu nikto nevysiela."
+
+msgid "Nothing found."
+msgstr "Nič sa nenašlo."
+
+msgid "%s viewers"
+msgstr "%s divákov"
+
+msgid "%s followers"
+msgstr "%s sledovateľov"
+
+msgid "%s views"
+msgstr "%s zhliadnutí"
+
+msgid "Open channel"
+msgstr "Otvoriť kanál"
+
+msgid "Live now"
+msgstr "Práve vysiela"
+
+msgid "LIVE"
+msgstr "NAŽIVO"
+
+msgid "Channel not found."
+msgstr "Kanál sa nenašiel."
+
+msgid "The channel is not streaming right now"
+msgstr "Kanál práve nevysiela"
+
+msgid "Past broadcasts and videos"
+msgstr "Záznamy vysielaní a videá"
+
+msgid "Clips - last 24 hours"
+msgstr "Klipy – posledných 24 hodín"
+
+msgid "Clips - last week"
+msgstr "Klipy – posledný týždeň"
+
+msgid "Clips - last month"
+msgstr "Klipy – posledný mesiac"
+
+msgid "Clips - all time"
+msgstr "Klipy – za celý čas"
+
+msgid "Remove from favourite channels"
+msgstr "Odobrať z obľúbených kanálov"
+
+msgid "Add to favourite channels"
+msgstr "Pridať medzi obľúbené kanály"
+
+msgid "This channel has no videos."
+msgstr "Tento kanál nemá žiadne videá."
+
+msgid "No clips for this period."
+msgstr "Za toto obdobie nie sú žiadne klipy."
+
+msgid "No favourite channels yet. Add a channel from its menu or from the channel page."
+msgstr "Zatiaľ nemáte žiadne obľúbené kanály. Kanál pridáte cez jeho menu alebo na stránke kanála."
+
+msgid "The stream is not available. The channel may have just stopped streaming."
+msgstr "Stream nie je dostupný. Kanál možno práve prestal vysielať."
+
+msgid "The video is not available. It may be for subscribers only or it was removed."
+msgstr "Video nie je dostupné. Môže byť len pre predplatiteľov kanála alebo bolo odstránené."
+
+msgid "The clip is not available."
+msgstr "Klip nie je dostupný."
+
+msgid "audio only"
+msgstr "len zvuk"
+
+msgid "Language of the offered live streams"
+msgstr "Jazyk ponúkaných živých streamov"
+
+msgid "All languages"
+msgstr "Všetky jazyky"
+
+msgid "Slovak and Czech"
+msgstr "Slovenčina a čeština"
+
+msgid "Slovak"
+msgstr "Slovenčina"
+
+msgid "Czech"
+msgstr "Čeština"
+
+msgid "English"
+msgstr "Angličtina"
+
+msgid "German"
+msgstr "Nemčina"
+
+msgid "Polish"
+msgstr "Poľština"
+
+msgid "Hungarian"
+msgstr "Maďarčina"
+
+msgid "Maximum resolution of the offered stream"
+msgstr "Maximálne rozlíšenie ponúkaného streamu"
+
+msgid "Unlimited"
+msgstr "Bez obmedzenia"
+
+msgid "Offer the audio only stream"
+msgstr "Ponúkať aj stream len so zvukom"
+
+msgid "Your Twitch sign-in is no longer valid. Please sign out and sign in again from the main menu of the addon."
+msgstr "Prihlásenie do Twitchu už neplatí. Odhláste sa a prihláste znova v hlavnom menu doplnku."
+
+msgid "Followed channels"
+msgstr "Sledované kanály"
+
+msgid "Sign out (%s)"
+msgstr "Odhlásiť sa (%s)"
+
+msgid "Sign-in is optional. It adds the channels you follow and plays videos that are for subscribers of a channel only, if you subscribe to it."
+msgstr "Prihlásenie je voliteľné. Pridá kanály, ktoré sledujete, a prehrá videá len pre predplatiteľov kanála, ak ho máte predplatený."
+
+msgid "Sign in with a code"
+msgstr "Prihlásiť sa kódom"
+
+msgid "Could not get a sign-in code: %s"
+msgstr "Nepodarilo sa získať prihlasovací kód: %s"
+
+msgid "Sign in with a code:\n\n1) On a phone or PC open:  %s\n2) Sign in to your Twitch account and enter this code:\n\n        %s\n\nWaiting for confirmation... (press Back to cancel)"
+msgstr "Prihlásenie kódom:\n\n1) Na mobile alebo PC otvorte:  %s\n2) Prihláste sa do svojho Twitch účtu a zadajte tento kód:\n\n        %s\n\nČakám na potvrdenie... (Späť = zrušiť)"
+
+msgid "Sign-in failed: %s"
+msgstr "Prihlásenie zlyhalo: %s"
+
+msgid "Signed in as %s. Please exit the addon and open it again."
+msgstr "Prihlásený ako %s. Zatvorte doplnok a otvorte ho znova."
+
+msgid "The code was not confirmed in time. Please try again."
+msgstr "Kód nebol včas potvrdený. Skúste to znova."
+
+msgid "Do you really want to sign out of your Twitch account?"
+msgstr "Naozaj sa chcete odhlásiť zo svojho Twitch účtu?"
+
+msgid "Your account doesn't follow any channel."
+msgstr "Váš účet nesleduje žiadny kanál."
+
+msgid "Signed out. Please exit the addon and open it again."
+msgstr "Odhlásené. Zatvorte doplnok a otvorte ho znova."
+
+msgid "For subscribers of the channel only."
+msgstr "Len pre predplatiteľov kanála."
+

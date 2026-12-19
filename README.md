@@ -62,6 +62,18 @@ Tivio / Streamonline platform:
 - Runs on Python 2 and 3 (older images)
 - Localisation: 🇸🇰 Slovak, 🇨🇿 Czech, 🇬🇧 English
 
+### 🎮 plugin.video.twitch — Twitch
+
+Client for [twitch.tv](https://www.twitch.tv/):
+
+- Live streams: all, Slovak and Czech, or by category
+- Channels with past broadcasts and clips
+- Search for channels, categories and streams
+- Favourite channels kept in the addon
+- Optional sign-in by code (twitch.tv/activate): followed channels of the account and subscriber-only videos
+- Quality selection up to the source quality, optional audio only stream (streams are without DRM)
+- Localisation: 🇸🇰 Slovak, 🇨🇿 Czech, 🇬🇧 English
+
 ### ♠️ plugin.video.wpt — World Poker Tour
 
 Client for [worldpokertour.tv](https://www.worldpokertour.tv/) (OTTera platform):

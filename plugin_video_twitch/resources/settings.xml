@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<settings>
+	<setting label="Language of the offered live streams" id="stream_language" type="keyenum" values="all;All languages|SK,CS;Slovak and Czech|SK;Slovak|CS;Czech|EN;English|DE;German|PL;Polish|HU;Hungarian" default="all" />
+	<setting label="Maximum resolution of the offered stream" id="max_resolution" type="keyenum" values="0;Unlimited|1080;1080p|720;720p|480;480p|360;360p" default="0" />
+	<setting label="Offer the audio only stream" id="audio_only" type="bool" default="false" />
+</settings>
