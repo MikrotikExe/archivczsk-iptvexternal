@@ -9,7 +9,7 @@ Pridáva podporu externých IPTV zdrojov (Tvheadend server, M3U playlist)
 generovaním Enigma2 userbouquetov a injektovaním EPG, takže kanály sa
 zobrazia natívne v zozname kanálov Enigma2, a obsahuje aj doplnky
 streamovacích služieb, ktoré nie sú v oficiálnom repe (OKTAGON.tv,
-PlayLive.net).
+Twitch, World Poker Tour, PlayLive.net).
 
 ## Doplnky v tomto repe
 
@@ -113,7 +113,8 @@ Podrobný postup sa doplní keď bude funkcia oficiálne dostupná v ArchivCZSK.
 
 Source code každého doplnku je vo vlastnom adresári v koreni repa:
 `plugin_video_tvheadend/`, `plugin_video_e2m3u2bouquet/`,
-`plugin_video_oktagontv/` a `plugin_video_playlive/`.
+`plugin_video_oktagontv/`, `plugin_video_twitch/`,
+`plugin_video_wpt/` a `plugin_video_playlive/`.
 
 ### Pridanie nových lokalizačných stringov
 
@@ -162,14 +163,20 @@ a ponúkne update koncovým používateľom.
 ├── LICENSE                                  ← GPL-2.0 licenčný text
 ├── repo/                                    ← release ZIP-y (jeden sub-dir per addon)
 │   ├── plugin.video.tvheadend/
-│   │   └── plugin.video.tvheadend-1.0.2.zip
+│   │   └── plugin.video.tvheadend-<version>.zip
 │   ├── plugin.video.oktagontv/
-│   │   └── plugin.video.oktagontv-1.0.1.zip
+│   │   └── plugin.video.oktagontv-<version>.zip
+│   ├── plugin.video.twitch/
+│   │   └── plugin.video.twitch-<version>.zip
+│   ├── plugin.video.wpt/
+│   │   └── plugin.video.wpt-<version>.zip
 │   ├── plugin.video.playlive/
-│   │   └── plugin.video.playlive-1.0.0.zip
+│   │   └── plugin.video.playlive-<version>.zip
 │   └── plugin.video.e2m3u2bouquet/
-│       └── plugin.video.e2m3u2bouquet-1.0.0.zip
+│       └── plugin.video.e2m3u2bouquet-<version>.zip
 ├── plugin_video_oktagontv/                  ← source: klient OKTAGON.tv
+├── plugin_video_twitch/                     ← source: klient Twitch
+├── plugin_video_wpt/                        ← source: klient World Poker Tour
 ├── plugin_video_playlive/                   ← source: klient PlayLive.net
 ├── plugin_video_tvheadend/                  ← source: Tvheadend klient
 └── plugin_video_e2m3u2bouquet/              ← source: M3U to Bouquet
@@ -197,8 +204,8 @@ Tento repozitár obsahuje doplnky ktoré napájajú externé IPTV zdroje
 (Tvheadend server, M3U playlist) do Enigma2 cez ArchivCZSK framework
 a automaticky generujú userbouquety pre prehliadanie v Enigma2 channel
 liste, a tiež doplnky streamovacích služieb, ktoré nie sú súčasťou
-oficiálneho repa (zatiaľ klienti OKTAGON.tv / OKTAGON MMA
-a PlayLive.net).
+oficiálneho repa (zatiaľ klienti OKTAGON.tv / OKTAGON MMA,
+Twitch, World Poker Tour a PlayLive.net).
 Pôvodne navrhnuté ako PR do oficiálneho
 [`archivczsk/archivczsk-doplnky`](https://github.com/archivczsk/archivczsk-doplnky)
 repa — po review-i sme sa s autorom ArchivCZSK
