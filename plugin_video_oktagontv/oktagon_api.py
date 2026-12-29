@@ -9,6 +9,12 @@
 # Only the /banners endpoint of this API is used (live broadcasts, recordings, packages). The
 # Tournaments / Fights / Shows navigation and the list of fights in an event go directly through
 # Tivio (Firestore and cloud functions) - see oktagontv.py.
+#
+# Since 12/2026 an item can carry redirectRules: in the listed countries OKTAGON doesn't sell or
+# play the broadcast itself and sends the viewer to a partner service. The viewer's country comes
+# from /info (decided by the server from the IP address).
+
+from time import time
 
 LANGS = ['sk', 'cs', 'en']
 
@@ -19,6 +25,36 @@ class OktagonApi(object):
 	def __init__(self, content_provider):
 		self.cp = content_provider
 		self.req_session = self.cp.get_requests_session()
+		self.country = None
+		self.country_time = 0
+
+	# ##################################################################################################################
+
+	def get_country(self):
+		# country of the viewer as OKTAGON sees it (two letter code) or None
+		if self.country is None or time() - self.country_time > 3600:
+			try:
+				self.country = ((self._get('/info') or {}).get('result') or {}).get('country') or ''
+			except Exception as e:
+				self.cp.log_error("OKTAGON country lookup failed: %s" % str(e))
+				self.country = ''
+			self.country_time = time()
+		return self.country or None
+
+	# ##################################################################################################################
+
+	def redirect_rule(self, item):
+		# rule that sends viewers from this country to a partner service, or None
+		rules = item.get('redirect_rules')
+		if not rules:
+			return None
+		country = self.get_country()
+		if not country:
+			return None
+		for rule in rules:
+			if country in (rule.get('countries') or []) and rule.get('title'):
+				return rule
+		return None
 
 	# ##################################################################################################################
 
@@ -68,6 +104,10 @@ class OktagonApi(object):
 			'subtitle': self.lang_label(it.get('subTitle', {})),
 			'plot': self.lang_label(it.get('descriptionShort') or it.get('descriptionLong') or {}),
 			'img': self._img(it),
+			'redirect_rules': [
+				{'countries': r.get('countries') or [], 'title': r.get('destinationTitle'), 'url': r.get('redirectUrl')}
+				for r in (it.get('redirectRules') or []) if isinstance(r, dict)
+			],
 		}
 
 	# ##################################################################################################################

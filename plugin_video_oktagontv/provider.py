@@ -12,6 +12,14 @@ from .oktagontv import OktagonTV, error_text, to_text, safe_url
 from .oktagon_api import OktagonApi
 
 
+# archivCZSK addons of the partner services OKTAGON redirects to (by host of the redirect URL)
+PARTNER_ADDONS = (
+	('play.joj.sk', 'plugin.video.jojplay'),
+	('primaplus', 'plugin.video.primaplus'),
+	('iprima.cz', 'plugin.video.primaplus'),
+)
+
+
 class OktagonTVContentProvider(CommonContentProvider):
 	def __init__(self):
 		CommonContentProvider.__init__(self, 'OktagonTV')
@@ -223,7 +231,7 @@ class OktagonTVContentProvider(CommonContentProvider):
 
 		for it in events:
 			info_labels = {'plot': _strip_html(it.get('plot') or ''), 'title': it['title']}
-			self.add_dir(it['title'], it.get('img'), info_labels, cmd=self.list_tag_videos,
+			self.add_dir(self._partner_title(it, it['title']), it.get('img'), info_labels, cmd=self.list_tag_videos,
 			             tag_id=it['event_tag_id'])
 
 	# ##################################################################################################################
@@ -319,7 +327,40 @@ class OktagonTVContentProvider(CommonContentProvider):
 			self.add_video(title, it.get('img'), info_labels, download=False, cmd=self.noop)
 			return
 
-		self.add_video(title, it.get('img'), info_labels, cmd=self.resolve_item, item=it)
+		self.add_video(self._partner_title(it, title), it.get('img'), info_labels, cmd=self.resolve_item, item=it)
+
+	# ##################################################################################################################
+
+	def _partner_title(self, item, title):
+		# marks an item that OKTAGON redirects to a partner service in the viewer's country
+		rule = self.api.redirect_rule(item)
+		if rule:
+			return to_text(title) + u'  ' + _I(u'[' + to_text(rule['title']) + u']')
+		return title
+
+	# ##################################################################################################################
+
+	def _unavailable(self, item, msg):
+		# Playback from OKTAGON failed. If OKTAGON redirects this item to a partner service in the
+		# viewer's country, say so and open the partner's addon (search for the title) instead of
+		# showing a generic error.
+		rule = self.api.redirect_rule(item)
+		if not rule:
+			self.show_error(msg)
+			return False
+
+		self.log_info("Redirected by OKTAGON to %s in country %s" % (to_text(rule['title']), self.api.get_country()))
+		self.show_info(to_text(self._("In your country this broadcast is available only on %s. It can't be bought or played on OKTAGON.tv here.")) % to_text(rule['title']), noexit=True)
+
+		url = (rule.get('url') or '').lower()
+		for host, addon_id in PARTNER_ADDONS:
+			if host in url:
+				try:
+					self.call_another_addon(addon_id, item['title'])
+				except Exception as e:
+					self.log_error("Failed to open %s: %s" % (addon_id, error_text(e)))
+				break
+		return False
 
 	# ##################################################################################################################
 
@@ -376,8 +417,7 @@ class OktagonTVContentProvider(CommonContentProvider):
 				msg = error_text(e)
 				self.log_error("getSourceUrl failed: %s" % msg)
 				# e.g. a future event (no stream yet), or a missing subscription/PPV
-				self.show_error(msg or self._("This content is not available (subscription/PPV needed)."))
-				return
+				return self._unavailable(item, msg or self._("This content is not available (subscription/PPV needed)."))
 
 			url = info.get('url')
 			self.log_info("OKTAGON stream URL (%d/%d): %s" % (attempt + 1, attempts, safe_url(url)))
@@ -415,8 +455,7 @@ class OktagonTVContentProvider(CommonContentProvider):
 			if ret:
 				return ret
 
-		self.show_error(self._("Stream is not available - the broadcast probably hasn't started yet."))
-		return False
+		return self._unavailable(item, self._("Stream is not available - the broadcast probably hasn't started yet."))
 
 	# ##################################################################################################################
 

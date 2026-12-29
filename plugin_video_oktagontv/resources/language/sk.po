@@ -153,5 +153,8 @@ msgstr "Stream nie je dostupný - prenos zrejme ešte nezačal."
 msgid "(direct stream)"
 msgstr "(priamy stream)"
 
+msgid "In your country this broadcast is available only on %s. It can't be bought or played on OKTAGON.tv here."
+msgstr "V tvojej krajine je tento prenos dostupný len cez %s. Na OKTAGON.tv sa tu nedá kúpiť ani prehrať."
+
 #~ msgid "Home"
 #~ msgstr "Domov"

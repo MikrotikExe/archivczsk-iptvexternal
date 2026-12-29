@@ -1,3 +1,8 @@
+1.2: 30.12.2026
+- prenosy, ktoré OKTAGON v krajine diváka presmerúva na partnerskú službu, sú v zozname
+  označené jej názvom; pri prehratí doplnok povie, kde je prenos dostupný, a otvorí
+  vyhľadávanie v doplnku tej služby (ak je nainštalovaný)
+
 1.1: 08.11.2026
 - záznam skončeného živého prenosu sa prehrá celý od začiatku (predtým len krátky koniec
   a prehrávač hneď skončil)
