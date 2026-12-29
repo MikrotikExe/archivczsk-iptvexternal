@@ -55,6 +55,9 @@ platformě Tivio / Streamonline:
 - Přihlášení účtem OKTAGON.tv (3-krokový login OKTAGON → Tivio)
 - Živé přenosy, turnaje (seskupené do sérií), zápasy, pořady, záznamy
   a PPV balíčky
+- Přenosy, které OKTAGON v zemi diváka přesměrovává na partnerskou službu,
+  jsou v seznamu označené jejím názvem; doplněk řekne, kde je přenos
+  dostupný, a otevře vyhledávání v doplňku té služby (pokud je nainstalovaný)
 - Vyhledávání v turnajích, pořadech, jménech bojovníků i v názvech videí
   (na straně doplňku — OKTAGON nemá veřejný vyhledávací endpoint)
 - Přehrávání přes DASH/HLS proxy (streamy jsou bez DRM), YouTube promo videa

@@ -55,6 +55,10 @@ Tivio / Streamonline platform:
 - Login with an OKTAGON.tv account (3-step login OKTAGON → Tivio)
 - Live events, tournaments (grouped into series), fights, shows, recordings and
   PPV packages
+- Broadcasts that OKTAGON redirects to a partner service in the viewer's
+  country are marked with the service name in the list; the addon says where
+  the broadcast is available and opens the search of that service's addon
+  (if installed)
 - Search across tournaments, shows, fighters and video titles (client side —
   OKTAGON has no public search endpoint)
 - Playback through the DASH/HLS proxy (streams are DRM free), YouTube promo
