@@ -64,10 +64,164 @@ class TvhDataApiMixin(object):
 			return channels
 		return [ch for ch in channels if tag_uuid in (ch.get('tags') or [])]
 
-	def get_dvr_finished(self):
+	# ------------------------------------------------------------------
+	# Archive (finished recordings)
+	#
+	# A big archive (tens of thousands of recordings) can't be loaded into a receiver
+	# as a whole - it runs out of memory. So every view asks the server only for what
+	# it shows: the grid is paged, sorted and filtered on the server and returns only
+	# the listed fields. In HTSP mode the same grid is called over HTSP (method "api").
+	# ------------------------------------------------------------------
+	DVR_FIELDS = ('uuid,disp_title,disp_subtitle,channelname,channel,channel_icon,start,start_real,'
+	              'stop,stop_real,duration,filesize,url,genre,content_type,episode_disp')
+	DVR_FIELDS_FULL = DVR_FIELDS + ',disp_description,disp_summary'
+	DVR_BULK_MAX = 200000       # safety cap of the list for the genre sections
+	DVR_INDEX_MAX = 300000
+
+	def dvr_grid(self, fields, filters=None, start=0, limit=500, timeout=None):
+		"""One page of finished recordings, newest first. -> (entries, total)"""
+		import json as _json
+		params = {'start': str(int(start)), 'limit': str(int(limit)), 'sort': 'start', 'dir': 'DESC', 'list': fields}
 		if self.is_htsp_mode():
-			return self._htsp_dvr_mapped()
-		return self.api_get_all('api/dvr/entry/grid_finished', {'start': 0}, page_limit=500)
+			if filters:
+				params['filter'] = filters
+			data = self.htsp_api('dvr/entry/grid_finished', params, timeout=timeout or 90)
+		else:
+			if filters:
+				params['filter'] = _json.dumps(filters)
+			data = self.api_get('api/dvr/entry/grid_finished', params, timeout_override=timeout)
+		entries = data.get('entries') or []
+		try:
+			total = int(data.get('total'))
+		except Exception:
+			total = len(entries)
+		return entries, total
+
+	@staticmethod
+	def _dvr_since_filter(days):
+		import time as _t
+		return {'type': 'numeric', 'comparison': 'gt', 'field': 'start', 'value': int(_t.time()) - int(days) * 86400}
+
+	def _dvr_days_limit(self):
+		try:
+			return max(0, int(self.cp.get_setting('archive_days_limit') or 0))
+		except Exception:
+			return 0
+
+	def get_dvr_finished(self):
+		"""All finished recordings for the sections that sort them into genres (films,
+		series, ...), newest first, not older than archive_days_limit and at most
+		dvr_limit of them when it is set. Only the short fields are loaded (no
+		descriptions), in big pages - tens of thousands of recordings fit into a receiver
+		this way."""
+		try:
+			cap = int(self.cp.get_setting('dvr_limit') or 0)
+		except Exception:
+			cap = 0
+		cap = min(cap if cap > 0 else self.DVR_BULK_MAX, self.DVR_BULK_MAX)
+		days = self._dvr_days_limit()
+		filters = [self._dvr_since_filter(days)] if days else None
+		out = []
+		total = 0
+		while len(out) < cap:
+			page, total = self.dvr_grid(self.DVR_FIELDS, filters, start=len(out), limit=min(10000, cap - len(out)), timeout=120)
+			out.extend(page)
+			if not page or len(out) >= total:
+				break
+		self._log('[Tvheadend.dvr] list for the genre sections: %d of %d recordings' % (len(out), total))
+		return out
+
+	def get_dvr_index(self):
+		"""Channel name and start of every recording (two short fields) - for the list
+		of archive channels and their days. -> [{'channelname', 'start'}, ...]"""
+		days = self._dvr_days_limit()
+		filters = [self._dvr_since_filter(days)] if days else None
+		out = []
+		while len(out) < self.DVR_INDEX_MAX:
+			page, total = self.dvr_grid('channelname,start', filters, start=len(out), limit=20000, timeout=120)
+			out.extend(page)
+			if not page or len(out) >= total:
+				break
+		return out
+
+	@staticmethod
+	def _re_exact(text):
+		return '^' + ''.join(('\\' + c) if c in '.[]{}()*+?^$|\\' else c for c in text) + '$'
+
+	def get_dvr_channel_day(self, channel_name, ts_from, ts_to):
+		"""Recordings of one channel that started in <ts_from, ts_to)."""
+		filters = [
+			{'type': 'string', 'field': 'channelname', 'value': self._re_exact(channel_name)},
+			{'type': 'numeric', 'comparison': 'gt', 'field': 'start', 'value': int(ts_from) - 1},
+			{'type': 'numeric', 'comparison': 'lt', 'field': 'start', 'value': int(ts_to)},
+		]
+		entries, _ = self.dvr_grid(self.DVR_FIELDS_FULL, filters, limit=2000)
+		# a server that ignores the filter returns everything - keep only what was asked for
+		return [e for e in entries if (e.get('channelname') or '') == channel_name]
+
+	_SEARCH_GROUPS = (u'a\xe1\xe4\xe0\xe2\xe3\xe5\u0105', u'c\u010d\u0107\xe7', u'd\u010f', u'e\xe9\u011b\xe8\xea\xeb\u0119',
+		u'i\xed\xec\xee\xef', u'l\u013a\u013e\u0142', u'n\u0148\u0144\xf1', u'o\xf3\xf4\xf6\xf2\xf5\u0151\xf8',
+		u'r\u0155\u0159', u's\u0161\u015b', u't\u0165\u0163', u'u\xfa\u016f\xfc\xf9\xfb\u0171', u'y\xfd\xff', u'z\u017e\u017a\u017c')
+
+	@classmethod
+	def _re_contains(cls, query):
+		"""Regular expression for the server filter: the text anywhere in the field, letters
+		without regard to diacritics (typing "c" finds "c" with any accent as well)."""
+		by_char = {}
+		for g in cls._SEARCH_GROUPS:
+			alt = u'(' + u'|'.join(list(g) + [c.upper() for c in g if c.upper() != c]) + u')'
+			for c in g:
+				by_char[c] = alt
+				by_char[c.upper()] = alt
+		out = []
+		for c in query.strip():
+			if c in by_char:
+				out.append(by_char[c])
+			elif ord(c) > 127 and c.lower() != c.upper():
+				out.append(u'(%s|%s)' % (c.lower(), c.upper()))
+			elif c in u'.[]{}()*+?^$|\\':
+				out.append(u'\\' + c)
+			else:
+				out.append(c)
+		return u''.join(out)
+
+	def search_dvr(self, keyword, limit=400):
+		"""Recordings whose title or subtitle contains the keyword - filtered by the server."""
+		rx = self._re_contains(keyword)
+		if not rx:
+			return []
+		seen = set()
+		out = []
+		for field in ('disp_title', 'disp_subtitle'):
+			try:
+				page, _ = self.dvr_grid(self.DVR_FIELDS_FULL, [{'type': 'string', 'field': field, 'value': rx}], limit=limit)
+			except Exception:
+				if field == 'disp_title':
+					raise
+				page = []
+			for e in page:
+				if e.get('uuid') not in seen:
+					seen.add(e.get('uuid'))
+					out.append(e)
+		return out
+
+	def get_dvr_count(self):
+		"""Number of finished recordings (one short request)."""
+		return self.dvr_grid('uuid', limit=1)[1]
+
+	def get_dvr_by_uuids(self, uuids):
+		"""Recordings by uuid (idnode/load in the grid form); unknown ones are left out."""
+		import json as _json
+		clean = [u for u in uuids if u and len(u) == 32 and all(c in '0123456789abcdefABCDEF' for c in u)]
+		out = []
+		for i in range(0, len(clean), 40):
+			chunk = clean[i:i + 40]
+			if self.is_htsp_mode():
+				data = self.htsp_api('idnode/load', {'uuid': chunk, 'grid': '1', 'list': self.DVR_FIELDS_FULL})
+			else:
+				data = self.api_get('api/idnode/load', {'uuid': _json.dumps(chunk), 'grid': '1', 'list': self.DVR_FIELDS_FULL})
+			out.extend(e for e in (data.get('entries') or []) if e.get('uuid') and e.get('url'))
+		return out
 
 	def get_epg_now(self, limit=5000):
 		"""Returns a dict {channelUuid: event} of the currently running programmes."""

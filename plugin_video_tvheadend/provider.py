@@ -46,7 +46,7 @@ except Exception:
 # The picon cache stays in /tmp because it can be regenerated and tmpfs is fast.
 
 from ._watched_history import _load_watched_history
-from ._common import _get_dvr_finished_cached, ProfileState
+from ._common import ProfileState
 from ._player import migrate_player_name, dvb_player_selected
 
 
@@ -58,7 +58,6 @@ from .classifier import (
 	# regex patterns (used in the provider menu rendering for series detection)
 	# helpers
 	# classification functions
-	_get_classified_dvr,
 )
 
 class TvheadendContentProvider(DiagnosticsMixin, LiveMixin, ActionsMixin, DvrMixin, ConnectionMixin, CommonContentProvider):
@@ -203,7 +202,8 @@ class TvheadendContentProvider(DiagnosticsMixin, LiveMixin, ActionsMixin, DvrMix
 			# Trade-off: 2 clicks for a new search (magnifier -> "New search" ->
 			# keyboard). Repeated searches (the typical use case) take 1 click.
 			try:
-				dvr_entries_count = len(_get_dvr_finished_cached(self.tvh) or [])
+				# one short request - the archive is not loaded for the main menu
+				dvr_entries_count = self.tvh.get_dvr_count()
 				if dvr_entries_count > 0:
 					self.add_search_dir(
 						title=self._("Search archive"))
@@ -225,12 +225,12 @@ class TvheadendContentProvider(DiagnosticsMixin, LiveMixin, ActionsMixin, DvrMix
 			# HTSP: DVR from the prefetch cache; when it hasn't finished yet, the
 			# categories appear on the next opening (after the prefetch / TTL).
 			try:
-				dvr_for_cats = _get_dvr_finished_cached(self.tvh)
-				_, _, _counts, _, _ = _get_classified_dvr(dvr_for_cats, self.pstate.dvr_classify_cache)
+				# all genre sections are offered without loading the archive: the main menu
+				# must open at once even with tens of thousands of recordings. The list of
+				# recordings is loaded (and sorted into genres) when a section is opened.
 				for cat_id, label_base in _CAT_LABELS_ORDER:
-					n = _counts.get(cat_id, 0)
-					if n <= 0:
-						continue
+					if dvr_entries_count <= 0:
+						break
 					self.add_dir(self._(label_base),
 					             info_labels={'title': self._(label_base)},
 					             cmd=self.archive_by_category,

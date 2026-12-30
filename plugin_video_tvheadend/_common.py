@@ -245,6 +245,30 @@ def _get_dvr_finished_cached(tvh):
 	return result or []
 
 
+_DVR_INDEX_TTL = 600
+
+
+def _get_dvr_index_cached(tvh):
+	"""Channel name and start of every finished recording (see Tvheadend.get_dvr_index),
+	kept for 10 minutes per profile. Only a non-empty result is cached."""
+	ps = pstate_of(getattr(tvh, 'cp', None))
+	now = time.time()
+	try:
+		cached = getattr(ps, 'dvr_index', None)
+		if cached and now - getattr(ps, 'dvr_index_ts', 0) < _DVR_INDEX_TTL:
+			return cached
+	except Exception:
+		pass
+	result = tvh.get_dvr_index() or []
+	try:
+		if result:
+			ps.dvr_index = result
+			ps.dvr_index_ts = now
+	except Exception:
+		pass
+	return result
+
+
 # ============================================================================
 # DVR classification with subgenres and a multi-level heuristic.
 # ============================================================================

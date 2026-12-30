@@ -17,11 +17,12 @@ Py2/Py3 compatible.
 """
 import socket
 import struct
+import binascii
 import hashlib
 import time
 
 HTSP_PROTO_VERSION = 35
-HMF_MAP=1; HMF_S64=2; HMF_STR=3; HMF_BIN=4; HMF_LIST=5
+HMF_MAP=1; HMF_S64=2; HMF_STR=3; HMF_BIN=4; HMF_LIST=5; HMF_DBL=6; HMF_BOOL=7; HMF_UUID=8
 
 
 def _to_bytes(s):
@@ -97,6 +98,10 @@ def _deser(data, is_list=False):
 		elif typ == HMF_S64: val = _bin2int(pay)
 		elif typ == HMF_MAP: val = _deser(pay, False)
 		elif typ == HMF_LIST: val = _deser(pay, True)
+		# types used by the answers of api(): uuid as a hex string (as in the JSON API)
+		elif typ == HMF_UUID: val = binascii.hexlify(pay).decode('ascii')
+		elif typ == HMF_BOOL: val = 1 if (len(pay) and _bin2int(pay)) else 0
+		elif typ == HMF_DBL: val = struct.unpack('<d', pay)[0] if len(pay) == 8 else 0.0
 		else: val = pay
 		if is_list: res.append(val)
 		else: res[name.decode('utf-8','replace')] = val
@@ -183,6 +188,31 @@ class HTSPClient(object):
 		length = struct.unpack('>I', hdr)[0]
 		return deserialize(self._recv_n(length))
 
+	def _recv_raw(self):
+		"""One message as raw bytes (not decoded)."""
+		hdr = self._recv_n(4)
+		if len(hdr) < 4:
+			raise IOError('HTSP connection closed')
+		return self._recv_n(struct.unpack('>I', hdr)[0])
+
+	def api(self, path, args=None, timeout=60):
+		"""Call of the Tvheadend JSON API over the HTSP connection (method "api").
+
+		The server runs the same handlers as for /api/<path> with the rights of the HTSP
+		user, so grids can be paged, sorted and filtered on the server. Returns the
+		response map ({'entries': [...], 'total': N} for grids)."""
+		call = {'path': path}
+		if args:
+			call['args'] = args
+		seq = self._send('api', call)
+		self.sock.settimeout(timeout)
+		m = self._recv_reply(seq)
+		if m.get('noaccess'):
+			raise IOError('HTSP api %s: access denied' % path)
+		if m.get('error'):
+			raise IOError('HTSP api %s: %s' % (path, m.get('error')))
+		return m.get('response') or {}
+
 	def _recv_reply(self, seq, maxn=400):
 		for _ in range(maxn):
 			m = self._recv()
@@ -228,7 +258,7 @@ class HTSPClient(object):
 
 	# ---- metadata: channels, tags, EPG, DVR ----
 	def fetch_metadata(self, with_epg=False, timeout=None, epg_max_days=2,
-	                   channels_only=False):
+	                   channels_only=False, with_dvr=False):
 		"""Loads channels, tags, (optionally EPG) and DVR via async metadata.
 		Returns a dict: {'channels': [...], 'tags': [...], 'events': [...], 'dvr': [...]}
 
@@ -243,6 +273,12 @@ class HTSPClient(object):
 		channels_only=True: fast path for streaming - stop as soon as we have
 		channels+tags (before the DVR dump). Use when only the channel list (stream
 		URL) is needed, not the archive/EPG.
+
+		with_dvr=False (default): the recordings are not collected. The server sends
+		the whole DVR log in the initial sync (tens of thousands of messages on a big
+		archive) and a receiver can't decode and hold them - they are skipped without
+		decoding, and without EPG the loading stops at the first of them (channels and
+		tags come before the DVR dump). The archive is read with api() instead.
 		"""
 		if timeout is None:
 			# the EPG fetch needs more time: the server first sends the whole DVR dump
@@ -254,6 +290,7 @@ class HTSPClient(object):
 			args['epgMaxTime'] = int(time.time()) + epg_max_days * 86400
 		self._send('enableAsyncMetadata', args, with_seq=False)
 		channels = []; tags = []; events = []; dvr = []
+		dvr_skipped = 0
 		sync_done = False
 		idle_after_sync = 6
 		self.sock.settimeout(timeout)
@@ -267,7 +304,7 @@ class HTSPClient(object):
 				# FAST PATH: when only the channels are wanted (for streaming), stop as
 				# soon as we have the channels and the DVR records start to come - HTSP
 				# sends channels+tags BEFORE the DVR dump (8000+ = 30s).
-				if channels_only and channels and dvr:
+				if channels and (dvr or dvr_skipped) and (channels_only or not (with_epg or with_dvr)):
 					break
 				# after the sync and without EPG we stop right away; with EPG we wait for idle
 				if sync_done:
@@ -276,9 +313,13 @@ class HTSPClient(object):
 					if time.time() - last_event > idle_after_sync:
 						break
 				try:
-					m = self._recv()
+					raw = self._recv_raw()
 				except socket.timeout:
 					break
+				if not with_dvr and (b'dvrEntryAdd' in raw or b'dvrEntryUpdate' in raw):
+					dvr_skipped += 1
+					continue
+				m = deserialize(raw)
 				meth = m.get('method')
 				if meth == 'channelAdd':
 					channels.append(m)
@@ -291,6 +332,9 @@ class HTSPClient(object):
 					dvr.append(m)
 				elif meth == 'initialSyncCompleted':
 					sync_done = True
+					if with_epg:
+						# from now on only the EPG stream follows: a silence means its end
+						self.sock.settimeout(idle_after_sync)
 		finally:
 			# IMPORTANT for the server RAM: disable async metadata so the server
 			# stops holding/sending the EPG buffer for this connection.
@@ -300,8 +344,8 @@ class HTSPClient(object):
 				pass
 		self._log('metadata (epg=%s): %d channels, %d tags, %d EPG, %d DVR%s' % (
 			'yes' if with_epg else 'no',
-			len(channels), len(tags), len(events), len(dvr),
-			'' if sync_done else ' (sync NOT finished!)'))
+			len(channels), len(tags), len(events), len(dvr) or dvr_skipped,
+			'' if sync_done else (' (stopped before the DVR dump)' if dvr_skipped and not with_epg else ' (sync NOT finished!)')))
 		return {'channels': channels, 'tags': tags, 'events': events,
-		        'dvr': dvr, '_sync_done': sync_done}
+		        'dvr': dvr, '_sync_done': sync_done, '_dvr_skipped': dvr_skipped}
 

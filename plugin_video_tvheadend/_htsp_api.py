@@ -174,6 +174,23 @@ class TvhHtspApiMixin(object):
 				except Exception:
 					pass
 
+	def htsp_api(self, path, args=None, timeout=60):
+		"""One call of the JSON API over a short HTSP connection (see HTSPClient.api)."""
+		from . import htsp as _htsp
+		host, port, user, pwd = self._htsp_params()
+		client = _htsp.HTSPClient(host, port, user, pwd, cp=self.cp)
+		try:
+			client.connect()
+		except _htsp.HTSPConnectionLimit as e:
+			self._note_connlimit(e)
+			raise
+		try:
+			data = client.api(path, args, timeout=timeout)
+		finally:
+			client.close()
+		self._clear_connlimit()
+		return data
+
 	def _htsp_meta_best(self):
 		"""Returns the best available metadata from ONE shared fetch:
 		channels+tags+DVR+EPG come at once in one HTSP connection (the server sends

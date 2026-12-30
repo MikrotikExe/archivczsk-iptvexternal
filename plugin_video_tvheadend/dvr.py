@@ -18,7 +18,7 @@ from __future__ import absolute_import, unicode_literals, print_function
 import time
 from datetime import datetime
 
-from ._common import _date_key_from_ts, _get_dvr_finished_cached, _norm_name, _ts
+from ._common import _date_key_from_ts, _get_dvr_finished_cached, _get_dvr_index_cached, _norm_name, _ts
 from ._watched_history import (
 	_load_watched_history, _get_watched_position, _is_fully_watched, _track_watched,
 )
@@ -117,7 +117,9 @@ class DvrMixin(object):
 			return
 
 		try:
-			entries  = self._dvr_entries()
+			# only the channel name and start of every recording - the archive itself
+			# is loaded per channel and day, never as a whole
+			entries  = _get_dvr_index_cached(self.tvh)
 			channels = self.tvh.get_channels()
 		except Exception:
 			# retry instead of a silent empty list
@@ -134,7 +136,9 @@ class DvrMixin(object):
 
 		ch_info = {}
 		for ch in channels:
-			cid = ch.get('uuid') or ''
+			# recordings are matched to channels by name: the channel id differs between
+			# the HTTP and HTSP mode, the name is the same in both
+			cid = ch.get('name') or ''
 			if not cid:
 				continue
 			ch_info[cid] = {
@@ -146,7 +150,7 @@ class DvrMixin(object):
 		counts = {}
 		days   = {}
 		for e in entries:
-			cid = e.get('channel') or ''
+			cid = e.get('channelname') or ''
 			if not cid:
 				continue
 			counts[cid] = counts.get(cid, 0) + 1
@@ -208,7 +212,8 @@ class DvrMixin(object):
 			return
 
 		try:
-			entries = _get_dvr_finished_cached(self.tvh) or []
+			# only the watched recordings, loaded by their ids
+			entries = self.tvh.get_dvr_by_uuids(list(history.keys()))
 		except Exception:
 			self.add_dir(
 				self._("⟳ Failed to load archive — tap to retry"),
@@ -305,7 +310,8 @@ class DvrMixin(object):
 		query = _strip_accents_lower(keyword.strip())
 
 		try:
-			entries = self._dvr_entries()
+			# the server filters the archive (title and subtitle), the receiver gets only the matches
+			entries = self.tvh.search_dvr(keyword.strip())
 		except Exception:
 			try:
 				self._invalidate_tvh_login_cache()
@@ -387,7 +393,7 @@ class DvrMixin(object):
 			return
 
 		try:
-			entries = self._dvr_entries()
+			entries = _get_dvr_index_cached(self.tvh)
 		except Exception:
 			# retry instead of a silent empty list here too
 			if self._add_connlimit_notice():
@@ -401,7 +407,8 @@ class DvrMixin(object):
 			             info_labels={'title': self._("Retry")})
 			return
 
-		entries = [e for e in entries if (e.get('channel') or '') == channel_id]
+		channel_name = channel_name or channel_id
+		entries = [e for e in entries if (e.get('channelname') or '') == channel_name]
 
 		by_date = {}
 		for e in entries:
@@ -414,19 +421,23 @@ class DvrMixin(object):
 		for d in sorted(by_date.keys(), reverse=True):
 			cnt   = len(by_date[d])
 			label = '%s (%d)' % (d, cnt)
-			self.add_dir(label, info_labels={'title': label}, cmd=self.archive_day, channel_id=channel_id, date=d)
+			self.add_dir(label, info_labels={'title': label}, cmd=self.archive_day, channel_id=channel_id, date=d, channel_name=channel_name)
 
 
-	def archive_day(self, channel_id, date):
+	def archive_day(self, channel_id, date, channel_name=None):
 		if not self._check_tvh_silent():
 			return
 
 		try:
-			entries = self._dvr_entries()
+			# the recordings of this channel and day only, filtered by the server (an hour
+			# of margin on both sides: the day is decided below by the real start)
+			day0 = int(time.mktime(datetime.strptime(date, '%Y-%m-%d').timetuple()))
+			entries = self.tvh.get_dvr_channel_day(channel_name or channel_id, day0 - 3600, day0 + 90000 + 3600)
 		except Exception:
+			self.add_dir(self._("⟳ Failed to load archive — tap to retry"),
+			             cmd=self.action_retry_tvh_root,
+			             info_labels={'title': self._("Retry")})
 			return
-
-		entries = [e for e in entries if (e.get('channel') or '') == channel_id]
 		day = [e for e in entries if _ts(e) > 0 and _date_key_from_ts(_ts(e)) == date]
 		day.sort(key=_ts, reverse=True)
 
@@ -446,7 +457,7 @@ class DvrMixin(object):
 	# Top-level DVR categorisation
 	# ------------------------------------------------------------------
 
-	def archive_by_category(self, cat_id):
+	def archive_by_category(self, cat_id, page=0):
 		"""Top-level opening of a category.
 
 		- for Movies and Series it shows the subgenres first (Drama/Sci-fi/Comedy/...)
@@ -524,12 +535,10 @@ class DvrMixin(object):
 			return
 
 		# categories without subgenres (e.g. Uncategorised) - flat list
-		entries = by_top.get(cat_id) or []
-		for e in entries:
-			self._add_dvr_entry_item(e)
+		self._add_dvr_page(by_top.get(cat_id) or [], page, self.archive_by_category, cat_id=cat_id)
 
 
-	def archive_movie_subgenre(self, sub_id):
+	def archive_movie_subgenre(self, sub_id, page=0):
 		"""Flat list of movies in a subgenre (e.g. Movies -> Action)."""
 		if not self._check_tvh_silent():
 			return
@@ -542,12 +551,10 @@ class DvrMixin(object):
 			             info_labels={'title': self._("Retry")})
 			return
 
-		entries = by_subcat.get((_CAT_FILM, sub_id)) or []
-		for e in entries:
-			self._add_dvr_entry_item(e)
+		self._add_dvr_page(by_subcat.get((_CAT_FILM, sub_id)) or [], page, self.archive_movie_subgenre, sub_id=sub_id)
 
 
-	def archive_generic_subgenre(self, top_cat, sub_id):
+	def archive_generic_subgenre(self, top_cat, sub_id, page=0):
 		"""Generic method showing the recordings in a subgenre of any top category
 		(News, Shows, Kids, Music, Arts, Documentaries, Hobby, and Sport).
 
@@ -566,9 +573,7 @@ class DvrMixin(object):
 			             info_labels={'title': self._("Retry")})
 			return
 
-		entries = by_subcat.get((top_cat, sub_id)) or []
-		for e in entries:
-			self._add_dvr_entry_item(e)
+		self._add_dvr_page(by_subcat.get((top_cat, sub_id)) or [], page, self.archive_generic_subgenre, top_cat=top_cat, sub_id=sub_id)
 
 
 	def archive_series_subgenre(self, sub_id):
@@ -665,6 +670,22 @@ class DvrMixin(object):
 			except Exception:
 				pass
 		return label
+
+	DVR_PAGE_SIZE = 100
+
+	def _add_dvr_page(self, entries, page, cmd, **cmd_args):
+		"""One page of a list of recordings and the item for the next page - a genre can
+		hold thousands of recordings and the receiver can't show them in one list."""
+		try:
+			page = max(0, int(page or 0))
+		except Exception:
+			page = 0
+		start = page * self.DVR_PAGE_SIZE
+		for e in entries[start:start + self.DVR_PAGE_SIZE]:
+			self._add_dvr_entry_item(e)
+		if len(entries) > start + self.DVR_PAGE_SIZE:
+			pages = (len(entries) + self.DVR_PAGE_SIZE - 1) // self.DVR_PAGE_SIZE
+			self.add_next(cmd=cmd, page_info=(page + 2, pages), page=page + 1, **cmd_args)
 
 	def _add_dvr_entry_item(self, e, episode_format=False, show_resume=True):
 		"""Helper - adds one DVR recording item to the menu.

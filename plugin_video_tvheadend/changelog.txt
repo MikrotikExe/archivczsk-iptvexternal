@@ -1,4 +1,15 @@
 Tvheadend plugin pre archivCZSK
+Verzia 1.6 (30.12.2026)
+================================================================
+- veľký archív (desaťtisíce nahrávok): doplnok už nenačítava celý archív naraz, prijímač pri
+  ňom zamŕzal. Archív podľa kanála a dňa, vyhľadávanie a Naposledy sledované si zo servera
+  pýtajú len to, čo zobrazujú
+- hlavné menu sa otvorí hneď: žánre (Filmy, Seriály, ...) sa ponúkajú bez načítania archívu,
+  zoznam nahrávok sa načíta až po otvorení žánru, a to bez popisov
+- dlhé zoznamy nahrávok v žánroch sú po stránkach (100 položiek a Ďalšie)
+- režim HTSP: archív sa číta cez HTSP po častiach, zoznam nahrávok sa pri načítaní kanálov
+  a EPG už nesťahuje do pamäte
+
 Verzia 1.5 (19.12.2026)
 ================================================================
 - staršie prijímače (Python 2.7): história sledovania nahrávok sa neukladala pri názvoch
