@@ -55,4 +55,12 @@ class OktagonTVHTTPRequestHandler(HlsHTTPRequestHandler, DashHTTPRequestHandler)
 			if e.tag.endswith('}Location') and e.text:
 				e.text = urljoin(e.text.strip(), 'X')[:-1]
 
+		# TTML subtitles are not supported by the players in Enigma2 - they end on them immediately
+		for period in root:
+			if not period.tag.endswith('}Period'):
+				continue
+			for e in list(period):
+				if e.tag.endswith('}AdaptationSet') and (e.get('contentType') == 'text' or 'ttml' in (e.get('mimeType') or '')):
+					period.remove(e)
+
 		super(OktagonTVHTTPRequestHandler, self).handle_mpd_manifest(base_url, root, bandwidth, dash_info, cache_key)
