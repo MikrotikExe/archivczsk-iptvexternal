@@ -135,10 +135,23 @@ class TvhHtspApiMixin(object):
 				raise
 			try:
 				# epg_max_days=2: limit the EPG to ~2 days (faster fetch + less RAM)
-				data = client.fetch_metadata(with_epg=with_epg, epg_max_days=2,
-				                             channels_only=channels_only)
+				# the EPG is read separately below, without the DVR log of the server
+				data = client.fetch_metadata(with_epg=False, channels_only=channels_only)
 			finally:
 				client.close()
+			if with_epg:
+				client = _htsp.HTSPClient(host, port, user, pwd, cp=self.cp)
+				try:
+					client.connect()
+					data['events'] = client.fetch_events(
+						[c['channelId'] for c in data.get('channels', []) if c.get('channelId') is not None],
+						max_days=2, cancelled=lambda: getattr(self.cp, 'closed', False))
+					data['_sync_done'] = not getattr(self.cp, 'closed', False)
+				except _htsp.HTSPConnectionLimit as e:
+					self._note_connlimit(e)
+					data['_sync_done'] = False
+				finally:
+					client.close()
 			self._clear_connlimit()
 			tagmap = {}
 			for t in data.get('tags', []):
@@ -192,19 +205,15 @@ class TvhHtspApiMixin(object):
 		return data
 
 	def _htsp_meta_best(self):
-		"""Returns the best available metadata from ONE shared fetch:
-		channels+tags+DVR+EPG come at once in one HTSP connection (the server sends
-		them in one async stream). When there is a fresh EPG cache, use it; otherwise
-		start a full fetch (with_epg=True) that fills everything at once. So the DVR
-		and EPG are loaded together, not in two separate fetches."""
+		"""Channels and tags: from a fresh EPG cache when there is one, otherwise by the
+		fast fetch without EPG."""
 		import time as _t
 		now = _t.time()
 		epg = getattr(self, '_htsp_meta_epg', None)
 		epg_ts = getattr(self, '_htsp_meta_epg_ts', 0)
 		if epg is not None and (now - epg_ts) < 600 and epg.get('channels'):
 			return epg
-		# ONE fetch = DVR and EPG at once (the server sends them in one stream)
-		return self.htsp_fetch_metadata(with_epg=True)
+		return self.htsp_fetch_metadata(with_epg=False)
 
 	def _htsp_channels_mapped(self):
 		"""HTSP channels in the same format as HTTP api/channel/grid.

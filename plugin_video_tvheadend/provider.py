@@ -93,6 +93,8 @@ class TvheadendContentProvider(DiagnosticsMixin, LiveMixin, ActionsMixin, DvrMix
 		# False -> the start injection runs again. That fulfils "EPG injection
 		# always after a GUI/E2 restart".
 		self._epg_injected_this_boot = False
+		# set by shutdown(): background threads of this instance stop
+		self.closed = False
 		# register log callbacks in the sub-modules so their diagnostics go to
 		# archivCZSK.log. Python logging.getLogger in the plugin does NOT get to
 		# archivCZSK.log - the framework captures only cp.log_info() /
@@ -112,6 +114,24 @@ class TvheadendContentProvider(DiagnosticsMixin, LiveMixin, ActionsMixin, DvrMix
 		except Exception:
 			pass
 
+	def shutdown(self):
+		"""Called by ArchivCZSK when the addon is closed or reloaded (after an update).
+		Without it the watchdog timer and the threads of the old instance keep running
+		next to the new one."""
+		self.closed = True
+		state = self.pstate
+		try:
+			timer = state.watchdog.get('timer')
+			if timer is not None and hasattr(timer, 'stop'):
+				timer.stop()
+		except Exception:
+			pass
+		for ev in (state.watchdog.get('stop_event'), state.fast_recovery.get('stop_event')):
+			if ev is not None:
+				ev.set()
+		state.watchdog['timer'] = None
+		state.watchdog['started'] = False
+
 	# ------------------------------------------------------------------
 	# login() - called automatically on start and after a settings change
 	# ------------------------------------------------------------------
@@ -126,7 +146,9 @@ class TvheadendContentProvider(DiagnosticsMixin, LiveMixin, ActionsMixin, DvrMix
 				return self.log_debug(msg)
 		except Exception:
 			pass
-		return super(TvheadendContentProvider, self).log_info(msg)
+		# not super(): in the developer mode ArchivCZSK reloads the modules and the name of
+		# the class then means another class than the one of this running instance
+		return CommonContentProvider.log_info(self, msg)
 
 	def _player_settings(self):
 		return {

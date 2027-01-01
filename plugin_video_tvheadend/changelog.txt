@@ -1,4 +1,17 @@
 Tvheadend plugin pre archivCZSK
+Verzia 1.7 (01.01.2027)
+================================================================
+- po aktualizácii doplnkov a po štarte prijímača doplnok menej zaťažuje prijímač: EPG sa v režime
+  HTSP číta bez zoznamu nahrávok servera, po aktualizácii sa znova neexportuje a viac profilov
+  sa spracuje postupne, nie naraz
+- režim HTSP: zoznam živých kanálov sa otvorí hneď, nečaká na načítanie celého EPG
+- režim HTTP: EPG sa pre export číta po častiach, nie naraz celé do pamäte
+- pri aktualizácii sa ukončí práca starej verzie doplnku na pozadí
+- overenie servera pri štarte a po aktualizácii aj pravidelná kontrola už neblokujú obrazovku, keď
+  server odpovedá pomaly alebo vôbec
+- archív pri účte, ktorý na serveri vidí len časť nahrávok: nahrávky sa načítavali opakovane
+  (pomalé otvorenie archívu, duplicity v žánroch)
+
 Verzia 1.6 (30.12.2026)
 ================================================================
 - veľký archív (desaťtisíce nahrávok): doplnok už nenačítava celý archív naraz, prijímač pri

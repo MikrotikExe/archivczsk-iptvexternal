@@ -19,6 +19,7 @@ Compatibility: Python 2.7 + Python 3.x
 from __future__ import absolute_import, unicode_literals, print_function
 
 import sys
+import threading
 import time
 from ._common import (
 	pstate_of,
@@ -35,6 +36,21 @@ try:
 	from .bouquet import TvheadendBouquetXmlEpgGenerator
 except Exception:
 	TvheadendBouquetXmlEpgGenerator = None
+
+
+def _epg_inject_registry():
+	"""Profiles whose EPG was already injected since Enigma2 started. Kept outside of the
+	addon modules: they are thrown away when the addon is reloaded after an update, but
+	the EPG stays in the memory of Enigma2 and doesn't have to be exported again."""
+	reg = getattr(sys, '_archivczsk_tvheadend_epg', None)
+	if reg is None:
+		reg = {}
+		sys._archivczsk_tvheadend_epg = reg
+	return reg
+
+
+# the start work of the profiles runs one after another, not at once
+_BOOT_LOCK = threading.Lock()
 
 
 class ConnectionMixin(object):
@@ -98,6 +114,50 @@ class ConnectionMixin(object):
 		except Exception:
 			pass
 
+		# ArchivCZSK calls the start login in the GUI thread. The connection check goes over
+		# the network and would freeze the receiver until the server answers (or until the
+		# timeout), so there it runs in the background and the rest continues after it.
+		if silent and threading.current_thread().name == 'MainThread':
+			_lt = threading.Thread(target=self._login_check_bg, name='TVHLoginCheck')
+			_lt.daemon = True
+			_lt.start()
+		else:
+			self._login_finish(self._login_check(), silent)
+
+		# watchdog timer - started once on the first login() (preload="yes" in
+		# addon.xml means the login runs on E2 boot). Periodically (5 min) calls
+		# _check_tvh_silent(force=True) and when it detects an OFFLINE -> ONLINE
+		# transition, it starts a bouquet refresh + picon download automatically.
+		# This removes the need to open the plugin manually after a TVH server
+		# restart.
+		try:
+			self._maybe_start_watchdog()
+		except Exception:
+			pass
+
+		# Note: the "Plugin is not configured" dialog is shown from root() by
+		# raising AddonErrorException - the framework catches it in run() via
+		# `except AddonErrorException: client.showError(str(e))`. Nothing is shown
+		# here in login() (always returns True), so the framework gets control over
+		# calling root().
+
+		# always returns True so the framework loads root() - regardless of the TVH state.
+		# The individual root() / live_root() / archive_channels() verify the
+		# TVH login as needed via _check_tvh_silent().
+		return True
+
+	def _login_check_bg(self):
+		tvh_ok = self._login_check()
+		if self.closed:
+			return
+		try:
+			# back to the GUI thread, timers and background tasks are created there
+			from twisted.internet import reactor
+			reactor.callFromThread(self._login_finish, tvh_ok, True)
+		except ImportError:
+			self._login_finish(tvh_ok, True)
+
+	def _login_check(self):
 		# test the TVH connectivity (without raising - a failure doesn't block the
 		# plugin, the Settings menu stays accessible even when TVH is temporarily down)
 		tvh_ok = False
@@ -116,7 +176,12 @@ class ConnectionMixin(object):
 		# (not even Settings) until this cache entry expired
 		pstate_of(self).login_cache['reason'] = 'ok' if tvh_ok else 'unreachable'
 		pstate_of(self).login_cache['last_error'] = tvh_err
+		return tvh_ok
 
+	def _login_finish(self, tvh_ok, silent):
+		"""Everything that follows after the connection check. No network calls here."""
+		if self.closed:
+			return
 		# TVH-related background work only with a working connection
 		if tvh_ok:
 			# lazy initialisation of the bouquet generator
@@ -132,32 +197,15 @@ class ConnectionMixin(object):
 			except Exception:
 				pass
 
-			# HTSP: prefetch of the full metadata (channels+tags+EPG+DVR) in the
-			# background, so it is in the cache when the user opens the menu/archive.
-			# Runs in a thread - doesn't block the GUI. The first opening waits if the
-			# prefetch hasn't finished yet.
+			# HTSP: prefetch of the channels and tags in the background, so they are in the
+			# cache when the user opens the menu. The EPG is read only by the EPG export.
 			try:
 				if self.tvh.is_htsp_mode():
 					import threading as _th
-					import time as _t
 					def _prefetch():
-						# 1) first FAST channels only (channels_only, ~1-2s) - fills
-						#    the cache so the first click on a channel after a reboot
-						#    doesn't have to wait for the full EPG+DVR fetch (~18s).
 						try:
 							self.tvh.htsp_fetch_metadata(with_epg=False,
 							                             channels_only=True)
-						except Exception:
-							pass
-						# 2) a short pause so a possible first stream/bouquet
-						#    refresh can use the channels from the cache (lock free)
-						try:
-							_t.sleep(8)
-						except Exception:
-							pass
-						# 3) then the full fetch (EPG+DVR) for the archive/EPG
-						try:
-							self.tvh.htsp_fetch_metadata(with_epg=True)
 						except Exception:
 							pass
 					# Thread(daemon=...) doesn't exist on py2 (TypeError)
@@ -179,6 +227,11 @@ class ConnectionMixin(object):
 			# (bouquet_refresh_running flag) and then FORCE one xmlepg export
 			# (force=True). Runs in the background (thread) so it doesn't block the
 			# login/GUI. Once per plugin run.
+			_epg_key = pstate_of(self).profile_id or 'main'
+			if not self._epg_injected_this_boot and _epg_key in _epg_inject_registry():
+				# the addon was only reloaded: the framework checks the bouquets by itself
+				self._epg_injected_this_boot = True
+				_boot_inject_started = True
 			if self._bouquet_gen is not None and not self._epg_injected_this_boot:
 				try:
 					if bool(self._bouquet_gen.get_setting('enable_userbouquet')):
@@ -200,12 +253,21 @@ class ConnectionMixin(object):
 								# a small margin so the framework's (non-forced)
 								# xmlepg that runs right after the bouquet finishes too
 								_time_mod.sleep(3)
-								self.log_info('[Tvheadend.bouquet] startup EPG '
-								              'injection (after GUI/E2 restart) - '
-								              'forcing export (force)')
-								self._bouquet_gen.refresh_xmlepg(force=True)
-								self.log_info('[Tvheadend.bouquet] startup EPG '
-								              'injection finished')
+								with _BOOT_LOCK:
+									if self.closed:
+										return
+									self.log_info('[Tvheadend.bouquet] startup EPG '
+									              'injection (after GUI/E2 restart) - '
+									              'forcing export (force)')
+									_started = int(_time_mod.time())
+									self._bouquet_gen.refresh_xmlepg(force=True)
+									# the framework only logs a failed export, a successful one
+									# stores its time
+									_last = (self.load_cached_data('enigmaepg') or {}).get('last_export', 0)
+									if _last >= _started and not self.closed:
+										_epg_inject_registry()[_epg_key] = _last
+									self.log_info('[Tvheadend.bouquet] startup EPG '
+									              'injection finished')
 							except Exception as _be:
 								try:
 									self.log_error('[Tvheadend.bouquet] startup '
@@ -244,30 +306,6 @@ class ConnectionMixin(object):
 			# calls `refresh_xmlepg()` every 4 hours + on a settings change when
 			# `enable_xmlepg=True`. In addition it is triggered by
 			# `bouquet_refresh_interval` via `_maybe_auto_refresh_bouquet()` above.
-
-
-		# watchdog timer - started once on the first login() (preload="yes" in
-		# addon.xml means the login runs on E2 boot). Periodically (5 min) calls
-		# _check_tvh_silent(force=True) and when it detects an OFFLINE -> ONLINE
-		# transition, it starts a bouquet refresh + picon download automatically.
-		# This removes the need to open the plugin manually after a TVH server
-		# restart.
-		try:
-			self._maybe_start_watchdog()
-		except Exception:
-			pass
-
-		# Note: the "Plugin is not configured" dialog is shown from root() by
-		# raising AddonErrorException - the framework catches it in run() via
-		# `except AddonErrorException: client.showError(str(e))`. Nothing is shown
-		# here in login() (always returns True), so the framework gets control over
-		# calling root().
-
-		# always returns True so the framework loads root() - regardless of the TVH state.
-		# The individual root() / live_root() / archive_channels() verify the
-		# TVH login as needed via _check_tvh_silent().
-		return True
-
 
 	def _quick_login_for_http_handler(self):
 		"""Light-weight login for the HTTP handler.
@@ -310,7 +348,9 @@ class ConnectionMixin(object):
 		if pstate_of(self).watchdog['started']:
 			return
 
-		def _tick():
+		def _tick_work():
+			if self.closed:
+				return
 			try:
 				prev = pstate_of(self).watchdog.get('last_state')
 				now_ok = self._check_tvh_silent(force=True)
@@ -359,6 +399,13 @@ class ConnectionMixin(object):
 				except Exception:
 					pass
 
+		def _tick():
+			# eTimer calls this in the GUI thread - the check goes over the network and
+			# would freeze the receiver when the server doesn't answer
+			_wt = threading.Thread(target=_tick_work, name='TVHWatchdogTick')
+			_wt.daemon = True
+			_wt.start()
+
 		# try the enigma eTimer, fallback threading
 		try:
 			from enigma import eTimer
@@ -386,7 +433,7 @@ class ConnectionMixin(object):
 
 			def _loop():
 				while not ev.wait(interval_sec):
-					_tick()
+					_tick_work()
 
 			th = _th.Thread(target=_loop, name='TVHWatchdog')
 			th.daemon = True

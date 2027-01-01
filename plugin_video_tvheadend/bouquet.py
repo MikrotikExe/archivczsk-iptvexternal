@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 
 import hashlib
+import json
 import re
 import time
 
@@ -425,6 +426,11 @@ class TvheadendBouquetXmlEpgGenerator(BouquetCommonMixin, BouquetTagsMixin, Bouq
 			self.load_channel_list()
 
 		for ch in self._channels:
+			if getattr(self.cp, 'closed', False):
+				# the addon was reloaded, the new instance does the export
+				return
+			# the export runs in a background thread - leave the CPU to the GUI
+			time.sleep(0.005)
 			id_content = (ch['uuid'] or '').replace('-', '_')
 			yield {
 				'name': ch['name'],
@@ -624,29 +630,37 @@ class TvheadendBouquetXmlEpgGenerator(BouquetCommonMixin, BouquetTagsMixin, Bouq
 				except Exception:
 					pass
 			else:
-				try:
-					data = self.cp.tvh.api_get(
-						"api/epg/events/grid",
-						{"limit": 999999, "sort": "start", "dir": "ASC"}
-					) or {}
-					entries = data.get("entries") or []
-				except Exception:
-					entries = []
-
-				for ev in entries:
+				# read by pages and keep only what is exported: the whole EPG of a server with
+				# hundreds of channels in one reply would take most of the receiver's memory
+				page_size = 3000
+				start_pos = 0
+				while not getattr(self.cp, 'closed', False):
 					try:
-						cuuid = ev.get("channelUuid")
-						if not cuuid:
+						entries = (self.cp.tvh.api_get("api/epg/events/grid", {
+							"start": start_pos, "limit": page_size, "sort": "start", "dir": "ASC",
+							"filter": json.dumps([{"type": "numeric", "field": "start", "value": tots_i, "comparison": "lt"}]),
+						}) or {}).get("entries") or []
+					except Exception as e:
+						self._log("EPG page from %d not loaded: %s" % (start_pos, e))
+						break
+					for ev in entries:
+						try:
+							cuuid = ev.get("channelUuid")
+							start = int(ev.get("start") or 0)
+							stop = int(ev.get("stop") or 0)
+							if not cuuid or not start or not stop or stop <= fromts_i or start >= tots_i:
+								continue
+							cache.setdefault(cuuid, []).append({
+								'start': start, 'stop': stop,
+								'title': ev.get('title') or '',
+								'description': ev.get('description') or ev.get('summary') or '',
+							})
+						except Exception:
 							continue
-						start = int(ev.get("start") or 0)
-						stop = int(ev.get("stop") or 0)
-						if not start or not stop:
-							continue
-						if stop <= fromts_i or start >= tots_i:
-							continue
-						cache.setdefault(cuuid, []).append(ev)
-					except Exception:
-						continue
+					start_pos += len(entries)
+					if len(entries) < page_size:
+						break
+					time.sleep(0.05)
 
 			# atomic assignment only after it's finished
 			self._epg_cache = cache

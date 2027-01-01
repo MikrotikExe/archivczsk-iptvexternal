@@ -221,13 +221,35 @@ class HTSPClient(object):
 		raise IOError('HTSP: no reply for seq=%d' % seq)
 
 	def _recv_n(self, n):
-		buf = b''
-		while len(buf) < n:
-			c = self.sock.recv(n - len(buf))
+		chunks = []
+		left = n
+		while left > 0:
+			c = self.sock.recv(min(left, 262144))
 			if not c:
 				break
-			buf += c
-		return buf
+			chunks.append(c)
+			left -= len(c)
+		return b''.join(chunks)
+
+	def fetch_events(self, channel_ids, max_days=2, cancelled=None):
+		"""EPG of the given channels from now on, asked channel by channel.
+
+		The async metadata stream (enableAsyncMetadata with epg=1) sends the whole DVR
+		log before the first event, tens of thousands of messages on a big archive.
+		getEvents returns only the events. The short sleep leaves the CPU to the GUI."""
+		max_time = int(time.time()) + int(max_days) * 86400
+		events = []
+		self.sock.settimeout(30)
+		for cid in channel_ids:
+			if cancelled is not None and cancelled():
+				break
+			m = self._recv_reply(self._send('getEvents', {'channelId': cid, 'maxTime': max_time}))
+			if m.get('noaccess'):
+				raise IOError('HTSP getEvents: access denied')
+			events.extend(m.get('events') or [])
+			time.sleep(0.005)
+		self._log('EPG: %d events of %d channels' % (len(events), len(channel_ids)))
+		return events
 
 	def _hello(self):
 		s = self._send('hello', {

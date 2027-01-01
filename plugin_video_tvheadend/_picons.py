@@ -29,7 +29,7 @@ except ImportError:
 # --------------------------------------------------------------------------
 _PICON_TTL_DAYS = 7
 # the stamps are in the persistent data dir of the configuration profile (pstate_of(self.cp))
-_PICON_MAX_WORKERS = 6
+_PICON_MAX_WORKERS = 2        # the images are converted by the CPU, more threads block the GUI
 # EARLY-ABORT against OOM on weak boxes.
 # When the server has NO imagecache picons at all (e.g. a misconfigured TVH
 # returning 404 for everything), the code would go over the network for all
@@ -155,13 +155,16 @@ class TvhPiconMixin(object):
 			pass
 
 	def _init_picons_worker(self):
-		# Prevent parallel runs - only one worker at a time
-		if not _picon_worker_lock.acquire(False):
+		# one worker per profile, the profiles wait for each other
+		if getattr(self, '_picon_worker_running', False):
 			return
+		self._picon_worker_running = True
 		try:
-			self._init_picons_worker_inner()
+			with _picon_worker_lock:
+				if not getattr(self.cp, 'closed', False):
+					self._init_picons_worker_inner()
 		finally:
-			_picon_worker_lock.release()
+			self._picon_worker_running = False
 
 	def _init_picons_worker_inner(self):
 		try:
@@ -222,9 +225,12 @@ class TvhPiconMixin(object):
 			expected_404_known = 0  # how many of "expected" are in the 404 cache
 			if channels_preview is not None:
 				try:
+					icons_seen = set()
 					for ch in channels_preview:
 						ipu = (ch.get('icon_public_url') or '').lstrip('/')
-						if ipu.startswith('imagecache/'):
+						# several channels can share one image
+						if ipu.startswith('imagecache/') and ipu not in icons_seen:
+							icons_seen.add(ipu)
 							expected_count += 1
 							if _picon_url_in_404_cache(ch.get('icon_public_url') or ''):
 								expected_404_known += 1
@@ -280,6 +286,7 @@ class TvhPiconMixin(object):
 					return
 
 			jobs = []
+			job_files = set()
 			skipped = 0
 			no_icon = 0
 			pre_404_skipped = 0  # channels skipped thanks to the 404 cache
@@ -303,6 +310,9 @@ class TvhPiconMixin(object):
 				if _picon_url_in_404_cache(icon):
 					pre_404_skipped += 1
 					continue
+				if dst in job_files:
+					continue
+				job_files.add(dst)
 				jobs.append((icon, dst))
 
 			self._log_picon('Channels: %d, no_icon: %d, cached: %d, '
@@ -392,6 +402,8 @@ class TvhPiconMixin(object):
 						# after an early-abort the rest of the queue is only
 						# drained (mark 404 + task_done) without downloading,
 						# otherwise q.join() would hang.
+						if getattr(self.cp, 'closed', False):
+							abort_event.set()
 						if abort_event.is_set():
 							while True:
 								try:

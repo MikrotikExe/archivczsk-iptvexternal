@@ -121,28 +121,41 @@ class TvhDataApiMixin(object):
 		cap = min(cap if cap > 0 else self.DVR_BULK_MAX, self.DVR_BULK_MAX)
 		days = self._dvr_days_limit()
 		filters = [self._dvr_since_filter(days)] if days else None
-		out = []
-		total = 0
-		while len(out) < cap:
-			page, total = self.dvr_grid(self.DVR_FIELDS, filters, start=len(out), limit=min(10000, cap - len(out)), timeout=120)
-			out.extend(page)
-			if not page or len(out) >= total:
-				break
-		self._log('[Tvheadend.dvr] list for the genre sections: %d of %d recordings' % (len(out), total))
+		out = self._dvr_grid_all(self.DVR_FIELDS, filters, 10000, cap)
+		self._log('[Tvheadend.dvr] list for the genre sections: %d recordings' % len(out))
 		return out
+
+	def _dvr_grid_all(self, fields, filters, page_size, cap):
+		"""All pages of the grid, every recording once.
+
+		When the account may see only a part of the recordings, the server still counts
+		all of them in "total" and "start", only the page itself is filled up with the
+		visible ones. So a page shorter than asked for is the last one ("total" would
+		never be reached and the same recordings would be loaded again and again), and
+		full pages can overlap."""
+		out = []
+		seen = set()
+		start = 0
+		while len(out) < cap:
+			page, total = self.dvr_grid(fields, filters, start=start, limit=page_size, timeout=120)
+			for e in page:
+				uuid = e.get('uuid')
+				if uuid:
+					if uuid in seen:
+						continue
+					seen.add(uuid)
+				out.append(e)
+			start += len(page)
+			if len(page) < page_size or start >= total:
+				break
+		return out[:cap]
 
 	def get_dvr_index(self):
 		"""Channel name and start of every recording (two short fields) - for the list
 		of archive channels and their days. -> [{'channelname', 'start'}, ...]"""
 		days = self._dvr_days_limit()
 		filters = [self._dvr_since_filter(days)] if days else None
-		out = []
-		while len(out) < self.DVR_INDEX_MAX:
-			page, total = self.dvr_grid('channelname,start', filters, start=len(out), limit=20000, timeout=120)
-			out.extend(page)
-			if not page or len(out) >= total:
-				break
-		return out
+		return self._dvr_grid_all('channelname,start', filters, 20000, self.DVR_INDEX_MAX)
 
 	@staticmethod
 	def _re_exact(text):
@@ -223,16 +236,46 @@ class TvhDataApiMixin(object):
 			out.extend(e for e in (data.get('entries') or []) if e.get('uuid') and e.get('url'))
 		return out
 
+	def _htsp_epg_now(self, limit):
+		"""Running programmes by the grid over HTSP. The grid uses channel uuids, the HTSP
+		channels have numeric ids - channelIdStr is the uuid of the channel."""
+		ids = {}
+		names = {}
+		for ch in self.htsp_fetch_metadata(with_epg=False).get('channels', []):
+			cid = ch.get('channelId')
+			if cid is None:
+				continue
+			if ch.get('channelIdStr'):
+				ids[ch['channelIdStr']] = str(cid)
+			names[ch.get('channelName')] = str(cid)
+		out = {}
+		for e in self.htsp_api('epg/events/grid', {'mode': 'now', 'limit': int(limit)}).get('entries') or []:
+			# older servers don't send channelIdStr
+			cid = ids.get(e.get('channelUuid')) or names.get(e.get('channelName'))
+			if cid:
+				out[cid] = {
+					'channelUuid': cid,
+					'start': int(e.get('start') or 0), 'stop': int(e.get('stop') or 0),
+					'title': e.get('title') or '',
+					'description': e.get('description') or e.get('summary') or '',
+				}
+		return out
+
 	def get_epg_now(self, limit=5000):
 		"""Returns a dict {channelUuid: event} of the currently running programmes."""
 		if self.is_htsp_mode():
 			# HTSP: find the currently running event for every channel (start<=now<stop)
 			import time as _t
 			now = int(_t.time())
-			try:
-				data = self.htsp_fetch_metadata(with_epg=True) or {}
-			except Exception:
-				return {}
+			data = getattr(self, '_htsp_meta_epg', None)
+			if data is None or not data.get('events') or (now - getattr(self, '_htsp_meta_epg_ts', 0)) > 600:
+				# the whole EPG is not in the cache: one request for the running programmes only
+				# (the whole EPG takes tens of seconds with hundreds of channels)
+				try:
+					return self._htsp_epg_now(limit)
+				except Exception as e:
+					self._log('[Tvheadend.htsp] running programmes not loaded: %s' % e)
+					return {}
 			out = {}
 			for e in data.get('events', []):
 				cid = e.get('channelId')
