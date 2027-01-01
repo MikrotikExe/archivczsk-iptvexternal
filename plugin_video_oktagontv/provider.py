@@ -10,6 +10,7 @@ from time import time, strftime, localtime
 from tools_archivczsk.date_utils import iso8601_to_timestamp
 from .oktagontv import OktagonTV, error_text, to_text, safe_url
 from .oktagon_api import OktagonApi
+from .stream_keys import StreamKeys
 
 
 # archivCZSK addons of the partner services OKTAGON redirects to (by host of the redirect URL)
@@ -27,6 +28,7 @@ class OktagonTVContentProvider(CommonContentProvider):
 		self.oktagontv = OktagonTV(self)   # Tivio side - login + playback (getSourceUrl)
 		self.api = OktagonApi(self)         # OKTAGON catalogue (api.oktagonmma.com) - public
 		self.tmp_dir = '/tmp/'
+		self.stream_keys = StreamKeys()
 
 	# ##################################################################################################################
 
@@ -486,7 +488,8 @@ class OktagonTVContentProvider(CommonContentProvider):
 			self.log_error("Failed to load stream manifest: %s" % error_text(e))
 
 		# 2) the manifest directly - if the proxy fails, there is still something to play
-		self.add_play(to_text(title) + u'  ' + to_text(self._("(direct stream)")), url,
+		self.add_play(to_text(title) + u'  ' + to_text(self._("(direct stream)")),
+		              '%s/direct/%s.m3u8' % (self.http_endpoint, self.stream_keys.put({'url': url})),
 		              info_labels={'quality': 'auto'}, live=True)
 
 		# sourceHistory (the same stream without sessionId) isn't added to the list:
@@ -501,9 +504,15 @@ class OktagonTVContentProvider(CommonContentProvider):
 	# ##################################################################################################################
 
 	def get_hls_info(self, stream_key):
+		stream_key = self.stream_keys.get(stream_key)
+		if not stream_key:
+			return None
 		return {'url': stream_key['url'], 'bandwidth': stream_key['bandwidth']}
 
 	def get_dash_info(self, stream_key):
+		stream_key = self.stream_keys.get(stream_key)
+		if not stream_key:
+			return None
 		return {'url': stream_key['url'], 'bandwidth': stream_key['bandwidth']}
 
 	# ##################################################################################################################
@@ -518,7 +527,7 @@ class OktagonTVContentProvider(CommonContentProvider):
 				return False
 			for s in streams:
 				stream_key = {'url': s['playlist_url'], 'bandwidth': s['bandwidth']}
-				url = stream_key_to_hls_url(self.http_endpoint, stream_key)
+				url = stream_key_to_hls_url(self.http_endpoint, self.stream_keys.put(stream_key))
 				info_labels = {'bandwidth': int(s['bandwidth'])}
 				height = _resolution_height(s.get('resolution'))
 				if height:
@@ -530,7 +539,7 @@ class OktagonTVContentProvider(CommonContentProvider):
 				return False
 
 			for s in streams:
-				url = stream_key_to_dash_url(self.http_endpoint, {'url': s['playlist_url'], 'bandwidth': s['bandwidth']})
+				url = stream_key_to_dash_url(self.http_endpoint, self.stream_keys.put({'url': s['playlist_url'], 'bandwidth': s['bandwidth']}))
 				info_labels = {'bandwidth': int(s['bandwidth']), 'quality': (s['height'] + 'p') if s.get('height') else '720p'}
 				self.add_play(title, url, info_labels=info_labels, live=live)
 

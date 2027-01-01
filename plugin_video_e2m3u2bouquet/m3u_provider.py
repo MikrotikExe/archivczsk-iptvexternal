@@ -180,6 +180,9 @@ class M3UProvider(object):
 		return req
 
 	def _http_get_bytes(self, url):
+		if '@' in (urlparse(url).netloc or ''):
+			# urllib doesn't support it and its error text (written to the log) contains the password
+			raise ValueError('name and password in front of the server address are not supported')
 		req = self._build_request(url)
 		resp = urlopen(req, timeout=self.timeout)
 		try:

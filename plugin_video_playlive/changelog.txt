@@ -1,3 +1,6 @@
+1.2: 01.01.2027
+- údaje o prihlásení a adresa prenosu sa už pri prehrávaní nezapisujú do logu
+
 1.1: 08.11.2026
 - nová ikona doplnku (oficiálne logo PlayLive)
 - úprava kódu (komentáre v angličtine, odstránené nepoužívané časti), bez zmeny funkcií

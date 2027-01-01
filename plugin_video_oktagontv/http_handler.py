@@ -1,6 +1,10 @@
 # -*- coding: utf-8 -*-
 
 import re
+try:
+	from urllib.parse import urljoin
+except ImportError:
+	from urlparse import urljoin
 
 from tools_archivczsk.http_handler.hls import HlsHTTPRequestHandler, HlsMasterProcessor
 from tools_archivczsk.http_handler.dash import DashHTTPRequestHandler
@@ -35,3 +39,20 @@ class OktagonTVHTTPRequestHandler(HlsHTTPRequestHandler, DashHTTPRequestHandler)
 		self.dash_proxy_segments = False
 		self.dash_internal_decrypt = False
 		self.hls_master_processor = OktagonTVHlsMasterProcessor
+
+	def P_direct(self, request, path):
+		# the manifest exactly as the server sent it - redirect to its address
+		stream_key = self.cp.stream_keys.get(path.split('.')[0])
+		if not stream_key:
+			return self.reply_error404(request)
+		return self.reply_redirect(request, stream_key['url'])
+
+	def handle_mpd_manifest(self, base_url, root, bandwidth, dash_info={}, cache_key=None):
+		# The manifest carries its own full address in Location and the common processing uses it
+		# as BaseURL. The player then looks for the segments under ".../index.mpd/" and ends on
+		# EOF, so only the directory is kept.
+		for e in root:
+			if e.tag.endswith('}Location') and e.text:
+				e.text = urljoin(e.text.strip(), 'X')[:-1]
+
+		super(OktagonTVHTTPRequestHandler, self).handle_mpd_manifest(base_url, root, bandwidth, dash_info, cache_key)

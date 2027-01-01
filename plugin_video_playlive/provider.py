@@ -16,6 +16,7 @@ import re
 from time import time, strftime, localtime
 
 from .playlive_api import PlayLiveApi, error_text
+from .stream_keys import StreamKeys
 
 PAGE_SIZE = 50
 
@@ -38,6 +39,7 @@ class PlayLiveContentProvider(CommonContentProvider):
 	def __init__(self):
 		CommonContentProvider.__init__(self, 'PlayLive')
 		self.api = PlayLiveApi(self)
+		self.stream_keys = StreamKeys()
 		self._login_session = None  # session from sign-in by code (cached for one run)
 
 	# ##################################################################################################################
@@ -371,12 +373,18 @@ class PlayLiveContentProvider(CommonContentProvider):
 	# ##################################################################################################################
 
 	def get_hls_info(self, stream_key):
+		stream_key = self.stream_keys.get(stream_key)
+		if not stream_key:
+			return None
 		return {'url': stream_key['url'], 'bandwidth': stream_key['bandwidth']}
 
 	# ##################################################################################################################
 
 	def get_dash_info(self, stream_key):
 		"""Returns the data for DashHTTPRequestHandler - manifest URL and license configuration."""
+		stream_key = self.stream_keys.get(stream_key)
+		if not stream_key:
+			return None
 		info = {
 			'url': stream_key['url'],
 			'bandwidth': stream_key.get('bandwidth'),
@@ -403,7 +411,7 @@ class PlayLiveContentProvider(CommonContentProvider):
 			return False
 
 		for s in streams:
-			url = stream_key_to_hls_url(self.http_endpoint, {'url': s['playlist_url'], 'bandwidth': s['bandwidth']})
+			url = stream_key_to_hls_url(self.http_endpoint, self.stream_keys.put({'url': s['playlist_url'], 'bandwidth': s['bandwidth']}))
 			info_labels = {'bandwidth': int(s['bandwidth'])}
 			height = _resolution_height(s.get('resolution'))
 			if height:
@@ -427,7 +435,7 @@ class PlayLiveContentProvider(CommonContentProvider):
 				'license_url': license_url,
 				'sessid': sessid,
 			}
-			url = stream_key_to_dash_url(self.http_endpoint, stream_key)
+			url = stream_key_to_dash_url(self.http_endpoint, self.stream_keys.put(stream_key))
 
 			info_labels = {
 				'bandwidth': int(s['bandwidth']),
