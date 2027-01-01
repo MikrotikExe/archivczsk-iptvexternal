@@ -740,6 +740,12 @@ class DvrMixin(object):
 		)
 
 
+	def get_url_by_dvr_key(self, entry_url):
+		"""Real address of a recording for the local endpoint (see _local_play_url)."""
+		if not entry_url.startswith('dvrfile/') or '..' in entry_url:
+			return None
+		return self.tvh.make_dvr_ticket_url(entry_url)
+
 	def play_dvr(self, entry):
 		if not self._check_tvh_silent():
 			return
@@ -750,7 +756,7 @@ class DvrMixin(object):
 		except Exception:
 			pass
 
-		url   = self.tvh.make_dvr_url(entry.get('url') or '')
+		url   = self._local_play_url('playdvr', entry['url']) if entry.get('url') else None
 		title = entry.get('disp_title') or entry.get('channelname') or self._("DVR")
 
 		# resume playback from the last position. When the entry has a recorded

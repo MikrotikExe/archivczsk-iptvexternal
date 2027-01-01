@@ -9,6 +9,7 @@ Compatibility: Python 2.7 + Python 3.x
 
 from __future__ import absolute_import, unicode_literals, print_function
 
+import base64
 
 from tools_archivczsk.contentprovider.exception import AddonErrorException
 from tools_archivczsk.string_utils import _I
@@ -155,11 +156,10 @@ class LiveMixin(object):
 		if not self._check_tvh_silent():
 			return
 
-		url = self.tvh.make_live_stream_url(
-			channel_uuid=channel_uuid,
-			service_uuid=(service_uuid or None),
-			channel_title=(channel_title or '')
-		)
+		if channel_uuid:
+			url = self._local_play_url('playlive', channel_uuid)
+		else:
+			url = self.tvh.make_live_stream_url(service_uuid=(service_uuid or None), channel_title=(channel_title or ''))
 
 		play_title = channel_title or self._("Live stream")
 		if not channel_title and service_uuid:
@@ -192,6 +192,11 @@ class LiveMixin(object):
 	# ARCHIVE (DVR)
 	# ------------------------------------------------------------------
 
+
+	def _local_play_url(self, handler, key):
+		"""Address in the local HTTP server of ArchivCZSK, which redirects to the real one. The
+		played URL is written to the log, so it must not contain the login."""
+		return '%s/%s/%s' % (self.http_endpoint, handler, base64.b64encode(key.encode('utf-8')).decode('utf-8'))
 
 	def _live_info_labels(self, channel_title, event):
 		info = {'title': channel_title}

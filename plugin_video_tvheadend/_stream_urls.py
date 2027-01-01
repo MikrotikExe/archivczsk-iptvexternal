@@ -1,6 +1,9 @@
 # -*- coding: utf-8 -*-
 from __future__ import absolute_import, unicode_literals
 
+import re
+import time
+
 from tools_archivczsk.contentprovider.exception import AddonErrorException
 
 try:
@@ -90,3 +93,26 @@ class TvhStreamUrlMixin(object):
 			id_str = entry_url_field.split(':', 1)[1]  # hex idStr
 			return self._url_with_creds(self._url('dvrfile/%s' % id_str))
 		return self._url_with_creds(self._url(entry_url_field))
+
+	def make_dvr_ticket_url(self, entry_url):
+		"""URL of a recording for the redirect from the local endpoint. The player repeats the
+		redirect on every seek and then doesn't send the login from the redirect again, so
+		the URL gets a ticket: a temporary permission of the server for this one file."""
+		url = self.make_dvr_url(entry_url)
+		# one seek is a series of requests, so the ticket is kept for a moment (the server
+		# keeps it valid for 30 s at least)
+		last = getattr(self, '_dvr_ticket', None)
+		if last and last[0] == url and 0 <= time.time() - last[2] < 20:
+			return url + '?ticket=' + last[1]
+		try:
+			with self._req_lock:
+				self._apply_auth_to_session()
+				resp = self.req.get(self._url('play/ticket/' + entry_url), timeout=10)
+			ticket = re.search(r'[?&]ticket=([0-9a-fA-F]+)', resp.text) if resp.status_code == 200 else None
+			if ticket:
+				self._dvr_ticket = (url, ticket.group(1), time.time())
+				return url + '?ticket=' + ticket.group(1)
+			self._log('no ticket for the recording (HTTP %s)' % resp.status_code)
+		except Exception as e:
+			self._log('no ticket for the recording: %s' % type(e).__name__)
+		return url

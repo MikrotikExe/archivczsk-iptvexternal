@@ -1,4 +1,9 @@
 Tvheadend plugin pre archivCZSK
+Verzia 1.8 (01.01.2027)
+================================================================
+- do logu sa už nedostane meno a heslo k serveru: prehrávané adresy živých kanálov a nahrávok
+  idú cez adresu v prijímači
+
 Verzia 1.7 (01.01.2027)
 ================================================================
 - po aktualizácii doplnkov a po štarte prijímača doplnok menej zaťažuje prijímač: EPG sa v režime
